@@ -225,6 +225,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
                 endStart();
             }).onCatch((th) -> {
                 final Ref<Throwable> thRef = Ref.of(th);
+                // Исключение, выброшенное из `handleFailure`, будет содержать исходное `th` в `getSupessed()`.
                 if (handleFailure(thRef) == FailureAction.RETHROW) {
                     throw thRef.get();
                 }
@@ -263,6 +264,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
                 endStop();
             }).onCatch((th) -> {
                 final Ref<Throwable> thRef = Ref.of(th);
+                // Исключение, выброшенное из `handleFailure`, будет содержать исходное `th` в `getSupessed()`.
                 if (handleFailure(thRef) == FailureAction.RETHROW) {
                     throw thRef.get();
                 }
@@ -374,7 +376,9 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * notifies listeners and sets the {@link LifeCycleStates#FAILED} state. All three steps are
      * executed even if some of them fail; their exceptions are collected and thrown afterwards.
      * The {@code FAILED} state is set last, so that handlers can determine at which stage the failure occurred.
-     *
+     * <p>
+     * Throwing an exception from a method is a possible, but NOT desirable and NOT standard, situation.
+     * <p>
      * Listeners receive the failure held by {@code thRef} after {@link #onFailure(Ref)} has returned,
      * i.e. the replacement, if {@code onFailure} has replaced it.
      *
@@ -404,6 +408,8 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * The failure may be replaced (e.g. wrapped) via {@code thRef.set(...)}; {@code null} is not allowed.
      * The replacement is passed to {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and,
      * if {@link FailureAction#RETHROW} is returned, thrown from {@link #start()}/{@link #stop()}.
+     * <p>
+     * Throwing an exception from a method is a possible, but NOT desirable and NOT standard, situation.
      *
      * @param thRef reference to the failure (non-nullable).
      * @return the action that defines whether the failure must be rethrown (non-null);
@@ -449,9 +455,6 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
         try {
             publisher_.publish(listener -> listener.onFailure(this, th));
         } catch (Throwable th2) {
-            if (th2 != th) {
-                th2.addSuppressed(th);
-            }
             handleListenerError(th2);
         }
     }

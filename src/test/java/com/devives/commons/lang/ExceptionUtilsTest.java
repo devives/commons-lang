@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -161,6 +162,103 @@ public class ExceptionUtilsTest {
                         "    Suppressed: java.lang.IllegalArgumentException: b",
                         "        Suppressed: [CIRCULAR REFERENCE: java.lang.IllegalStateException: a]"),
                 ExceptionUtils.getMessageTree(a));
+    }
+
+    @Test
+    public void isEqualOrReferenced_selfReferencingCause_returnsFalseForUnreachableTarget() {
+        final Throwable exception = new Exception("self") {
+            @Override
+            public synchronized Throwable getCause() {
+                return this;
+            }
+        };
+        final Throwable target = new Exception("target");
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> Assertions.assertFalse(ExceptionUtils.isEqualOrReferenced(exception, target)));
+    }
+
+    @Test
+    public void isEqualOrReferenced_circularCause_returnsFalseForUnreachableTarget() {
+        final Throwable a = new Exception("a");
+        final Throwable b = new Exception("b");
+        a.initCause(b);
+        b.initCause(a);
+        final Throwable target = new Exception("target");
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> Assertions.assertFalse(ExceptionUtils.isEqualOrReferenced(a, target)));
+    }
+
+    @Test
+    public void isEqualOrReferenced_circularSuppressed_returnsFalseForUnreachableTarget() {
+        final Throwable a = new Exception("a");
+        final Throwable b = new Exception("b");
+        a.addSuppressed(b);
+        b.addSuppressed(a);
+        final Throwable target = new Exception("target");
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> Assertions.assertFalse(ExceptionUtils.isEqualOrReferenced(a, target)));
+    }
+
+    @Test
+    public void isEqualOrReferenced_mixedCycle_returnsFalseForUnreachableTarget() {
+        final Throwable a = new Exception("a");
+        final Throwable b = new Exception("b");
+        final Throwable c = new Exception("c");
+        a.initCause(b);
+        b.addSuppressed(c);
+        c.initCause(a);
+        final Throwable target = new Exception("target");
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> Assertions.assertFalse(ExceptionUtils.isEqualOrReferenced(a, target)));
+    }
+
+    @Test
+    public void isEqualOrReferenced_cycleInSuppressed_findsTargetInRemainingCauseBranch() {
+        final Throwable a = new Exception("a");
+        final Throwable b = new Exception("b");
+        final Throwable c = new Exception("c");
+        final Throwable target = new Exception("target");
+        a.addSuppressed(b);
+        b.addSuppressed(a);
+        a.initCause(c);
+        c.initCause(target);
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> Assertions.assertTrue(ExceptionUtils.isEqualOrReferenced(target, a)));
+    }
+
+    @Test
+    public void isEqualOrReferenced_distinctExceptionsWithEqualValues_visitsBothByIdentity() {
+        final Throwable a = new EqualException();
+        final Throwable b = new EqualException();
+        final Throwable target = new Exception("target");
+        a.addSuppressed(b);
+        b.addSuppressed(a);
+        b.initCause(target);
+
+        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> {
+                    Assertions.assertTrue(ExceptionUtils.isEqualOrReferenced(target, a));
+                    Assertions.assertFalse(ExceptionUtils.isEqualOrReferenced(new EqualException(), a));
+                });
+    }
+
+    private static final class EqualException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof EqualException;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
     }
 
     private static String lines(String... lines) {

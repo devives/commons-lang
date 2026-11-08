@@ -20,10 +20,12 @@ import com.devives.commons.lang.ExceptionUtils;
 import com.devives.commons.lang.ref.Ref;
 import com.devives.commons.lang.call.Try;
 import com.devives.commons.publisher.Publisher;
+import com.devives.commons.state.InvalidStateException;
 import com.devives.commons.state.State;
 import com.devives.commons.state.StateHolder;
 import com.devives.commons.state.Stateful;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -43,15 +45,17 @@ import java.util.logging.Logger;
  *     <li>{@link #stop()}: {@code STARTED} &rarr; {@code STOPPING} &rarr; {@code STOPPED};
  *     <li>any failure during {@code start()} or {@code stop()} &rarr; {@code FAILED}.
  * </ul>
- * A call to {@code start()} or {@code stop()} made in any other state is silently ignored.
+ * A call to {@code start()} or {@code stop()} made in any other state throws
+ * {@link InvalidStateException}: neither operation is ever silently ignored.
  *
  * <p><strong>Releasing resources.</strong></p>
  * This class does not track or release any resources: releasing them is the responsibility of subclasses.
  * <ul>
  *     <li>On a normal stop, resources acquired during start must be released in {@link #onStop()}
  *     (or {@link #onStopping()}/{@link #onStopped()}).
- *     <li>On a failure, {@code onStop()} is not called: {@code stop()} is ignored in the
- *     {@link LifeCycleStates#FAILED} state. Resources acquired before the failure must therefore be released
+ *     <li>On a failure, {@code onStop()} is not called: {@code stop()} is not applicable in the
+ *     {@link LifeCycleStates#FAILED} state and throws {@link InvalidStateException}. Resources acquired before
+ *     the failure must therefore be released
  *     in {@link #onFailure(Ref)}, which is called for failures of both {@code start()} and {@code stop()}.
  *     The stage at which the failure occurred, and hence which resources have already been acquired or released,
  *     can be determined from the current state (see {@link #onFailure(Ref)}).
@@ -75,7 +79,8 @@ import java.util.logging.Logger;
  * {@link AbstractSynchronizedLifeCycle} runs the whole of {@code start()}/{@code stop()}, including hooks and
  * listener notification, under the lock of its {@link com.devives.commons.state.SynchronizedStateHolder}:
  * concurrent callers are serialized and block until the running operation completes, after which they
- * see the new state and, as a rule, return without doing anything.
+ * see the new state and either perform their own transition or fail with {@link InvalidStateException},
+ * depending on that state.
  */
 abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
 
@@ -108,7 +113,8 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
 
     /**
      * Sets whether {@link #start()} may be called again after a failure.
-     * If {@code false}, a call to {@code start()} in the {@link LifeCycleStates#FAILED} state is ignored.
+     * If {@code false}, a call to {@code start()} in the {@link LifeCycleStates#FAILED} state throws
+     * {@link InvalidStateException}.
      *
      * @param value {@code true} to allow restart from {@code FAILED}.
      */
@@ -193,9 +199,11 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
     /**
      * {@inheritDoc}
      * <p>
-     * Does nothing unless the object is in the {@link LifeCycleStates#STOPPED} state
-     * (or {@link LifeCycleStates#FAILED}, if {@link #isStartAfterFailAllowed()}).
-     * Otherwise switches to {@link LifeCycleStates#STARTING} and performs:
+     * Applicable only in the {@link LifeCycleStates#STOPPED} state (or {@link LifeCycleStates#FAILED},
+     * if {@link #isStartAfterFailAllowed()}); in any other state &mdash; including {@code STARTING} or
+     * {@code STOPPING} of a transition already in progress &mdash; throws {@link InvalidStateException}
+     * and changes nothing: {@code start()} is never silently ignored.
+     * In an applicable state switches to {@link LifeCycleStates#STARTING} and performs:
      * <ol>
      *     <li>{@link #onStarting()};
      *     <li>notification {@link LifeCycle.Listener#onStarting(LifeCycle)};
@@ -204,6 +212,10 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      *     <li>{@link #onStarted()};
      *     <li>notification {@link LifeCycle.Listener#onStarted(LifeCycle)}.
      * </ol>
+     * The {@link LifeCycleStates#STARTED} state is set before steps 5&ndash;6 run, so {@code stop()} invoked
+     * from {@link #onStarted()} or {@link LifeCycle.Listener#onStarted(LifeCycle)} is an ordinary stop
+     * transition in the {@code STARTED} state, not a reentrant call: the object legitimately ends stopped,
+     * and this {@code start()} returns normally, having completed its own transition.
      * If any step fails, {@link #onFailure(Ref)} is called, listeners are notified via
      * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and the state is set to
      * {@link LifeCycleStates#FAILED}.
@@ -211,10 +223,11 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * @throws Exception the start failure (possibly replaced by {@link #onFailure(Ref)}), if it returned
      *                   {@link FailureAction#RETHROW}, or an exception thrown during failure handling
      *                   (with the original failure added to it as suppressed).
+     * @throws InvalidStateException the current state does not allow starting (see above); unchecked.
      */
     @Override
     public void start() throws Exception {
-        State[] expected = isStartAfterFailAllowed()
+        final State[] expected = isStartAfterFailAllowed()
                 ? new State[]{LifeCycleStates.FAILED, LifeCycleStates.STOPPED}
                 : new State[]{LifeCycleStates.STOPPED};
         if (getStateHolder().trySet(expected, LifeCycleStates.STARTING)) {
@@ -230,14 +243,20 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
                     throw thRef.get();
                 }
             }).run();
+        } else {
+            throw new InvalidStateException("The current state '" + getStateHolder().get()
+                    + "' is not expected by start(): expected one of " + Arrays.toString(expected) + ".");
         }
     }
 
     /**
      * {@inheritDoc}
      * <p>
-     * Does nothing unless the object is in the {@link LifeCycleStates#STARTED} state.
-     * Otherwise switches to {@link LifeCycleStates#STOPPING} and performs:
+     * Applicable only in the {@link LifeCycleStates#STARTED} state; in any other state &mdash; including
+     * {@link LifeCycleStates#FAILED}, where releasing resources is {@link #onFailure(Ref)}'s
+     * responsibility &mdash; throws {@link InvalidStateException} and changes nothing: {@code stop()} is
+     * never silently ignored.
+     * In an applicable state switches to {@link LifeCycleStates#STOPPING} and performs:
      * <ol>
      *     <li>{@link #onStopping()};
      *     <li>notification {@link LifeCycle.Listener#onStopping(LifeCycle)};
@@ -246,6 +265,10 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      *     <li>{@link #onStopped()};
      *     <li>notification {@link LifeCycle.Listener#onStopped(LifeCycle)}.
      * </ol>
+     * The {@link LifeCycleStates#STOPPED} state is set before steps 5&ndash;6 run, so {@code start()} invoked
+     * from {@link #onStopped()} or {@link LifeCycle.Listener#onStopped(LifeCycle)} is an ordinary restart
+     * from the {@code STOPPED} state, not a reentrant call, and this {@code stop()} returns normally,
+     * having completed its own transition.
      * If any step fails, {@link #onFailure(Ref)} is called, listeners are notified via
      * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and the state is set to
      * {@link LifeCycleStates#FAILED}.
@@ -253,6 +276,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * @throws Exception the stop failure (possibly replaced by {@link #onFailure(Ref)}), if it returned
      *                   {@link FailureAction#RETHROW}, or an exception thrown during failure handling
      *                   (with the original failure added to it as suppressed).
+     * @throws InvalidStateException the current state does not allow stopping (see above); unchecked.
      */
     @Override
     public void stop() throws Exception {
@@ -269,6 +293,9 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
                     throw thRef.get();
                 }
             }).run();
+        } else {
+            throw new InvalidStateException("The current state '" + getStateHolder().get()
+                    + "' is not expected by stop(): expected " + LifeCycleStates.STARTED + ".");
         }
     }
 

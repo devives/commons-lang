@@ -16,15 +16,21 @@
  */
 package com.devives.commons.lifecycle;
 
+import com.devives.commons.state.InvalidStateException;
+
 /**
  * Interface of an object with a life cycle.
  */
 public interface LifeCycle {
 
     /**
-     * Starts the component.
+     * Starts the component. Applicable when the component is stopped (the implementations of this package
+     * also accept the {@link LifeCycleStates#FAILED} state when restart after a failure is allowed);
+     * in any other state &mdash; including a transition already in progress &mdash; throws
+     * {@link InvalidStateException} and changes nothing: {@code start()} is never silently ignored.
      *
-     * @throws Exception If the component fails to start.
+     * @throws Exception             if the component fails to start.
+     * @throws InvalidStateException if the current state does not allow starting (unchecked).
      * @see LifeCycleStates#isStarted()
      * @see #stop()
      * @see LifeCycleStates#isFailed()
@@ -35,8 +41,12 @@ public interface LifeCycle {
      * Stops the component.
      * The component may wait for current activities to complete
      * normally, but it can be interrupted.
+     * Applicable only when the component is started; in any other state &mdash; including
+     * {@link LifeCycleStates#FAILED} and a transition already in progress &mdash; throws
+     * {@link InvalidStateException} and changes nothing: {@code stop()} is never silently ignored.
      *
-     * @throws Exception If the component fails to stop.
+     * @throws Exception             if the component fails to stop.
+     * @throws InvalidStateException if the current state does not allow stopping (unchecked).
      * @see LifeCycleStates#isStopped()
      * @see #start()
      * @see LifeCycleStates#isFailed()

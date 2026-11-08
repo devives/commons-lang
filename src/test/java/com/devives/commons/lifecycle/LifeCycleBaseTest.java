@@ -17,6 +17,7 @@
 package com.devives.commons.lifecycle;
 
 import com.devives.commons.lang.ref.Ref;
+import com.devives.commons.state.InvalidStateException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -86,28 +87,126 @@ public class LifeCycleBaseTest {
     }
 
     @Test
-    public void start_afterFailureDisallowedBySetter_isIgnored() throws Exception {
+    public void start_afterFailureDisallowedBySetter_throwsInvalidStateException() throws Exception {
         final FailingOnceLifeCycle lifeCycle = new FailingOnceLifeCycle();
         lifeCycle.setStartAfterFailAllowed(false);
         lifeCycle.start();
         Assertions.assertTrue(lifeCycle.isFailed());
 
-        lifeCycle.start();
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::start);
 
         Assertions.assertTrue(lifeCycle.isFailed());
         Assertions.assertEquals(1, lifeCycle.startCount);
     }
 
     @Test
-    public void start_afterFailureDisallowedByOverriddenGetter_isIgnored() throws Exception {
+    public void start_afterFailureDisallowedByOverriddenGetter_throwsInvalidStateException() throws Exception {
         final FailingOnceLifeCycle lifeCycle = new RestartForbiddingLifeCycle();
         lifeCycle.start();
         Assertions.assertTrue(lifeCycle.isFailed());
 
-        lifeCycle.start();
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::start);
 
         Assertions.assertTrue(lifeCycle.isFailed());
         Assertions.assertEquals(1, lifeCycle.startCount);
+    }
+
+    @Test
+    public void start_whenAlreadyStarted_throwsInvalidStateException() throws Exception {
+        final AbstractLifeCycle lifeCycle = new NoOpLifeCycle();
+        lifeCycle.start();
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::start);
+
+        Assertions.assertTrue(lifeCycle.isStarted());
+    }
+
+    /**
+     * Реентраный вызов {@code start()} из {@code onStart()} застает объект в {@code STARTING} —
+     * переход считается неудачным и объект переходит в {@code FAILED}.
+     */
+    @Test
+    public void start_reentrantFromOnStart_failsWithInvalidStateException() {
+        final AbstractLifeCycle lifeCycle = new SelfStartingLifeCycle();
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::start);
+
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    @Test
+    public void stop_whenNeverStarted_throwsInvalidStateException() {
+        final AbstractLifeCycle lifeCycle = new NoOpLifeCycle();
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
+
+        Assertions.assertTrue(lifeCycle.isStopped());
+    }
+
+    @Test
+    public void stop_whenAlreadyStopped_throwsInvalidStateException() throws Exception {
+        final AbstractLifeCycle lifeCycle = new NoOpLifeCycle();
+        lifeCycle.start();
+        lifeCycle.stop();
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
+
+        Assertions.assertTrue(lifeCycle.isStopped());
+    }
+
+    @Test
+    public void stop_whenFailed_throwsInvalidStateException() throws Exception {
+        final AbstractLifeCycle lifeCycle = new FailingOnceLifeCycle();
+        lifeCycle.start();
+        Assertions.assertTrue(lifeCycle.isFailed());
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
+
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    /**
+     * Реентраный вызов {@code stop()} из {@code onStop()} застает объект в {@code STOPPING} —
+     * переход считается неудачным и объект переходит в {@code FAILED}.
+     */
+    @Test
+    public void stop_reentrantFromOnStop_failsWithInvalidStateException() throws Exception {
+        final AbstractLifeCycle lifeCycle = new SelfStoppingLifeCycle();
+        lifeCycle.start();
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
+
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    private static class NoOpLifeCycle extends AbstractLifeCycle {
+        @Override
+        protected void onStart() throws Exception {
+        }
+
+        @Override
+        protected void onStop() throws Exception {
+        }
+    }
+
+    /**
+     * Вызывает {@code start()} из {@code onStart()}.
+     */
+    private static final class SelfStartingLifeCycle extends NoOpLifeCycle {
+        @Override
+        protected void onStart() throws Exception {
+            start();
+        }
+    }
+
+    /**
+     * Вызывает {@code stop()} из {@code onStop()}.
+     */
+    private static final class SelfStoppingLifeCycle extends NoOpLifeCycle {
+        @Override
+        protected void onStop() throws Exception {
+            stop();
+        }
     }
 
     @Test

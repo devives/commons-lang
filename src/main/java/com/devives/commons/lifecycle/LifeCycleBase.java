@@ -43,7 +43,9 @@ import java.util.logging.Logger;
  *     <li>{@link #start()}: {@code STOPPED} (or {@code FAILED}, see {@link #isStartAfterFailAllowed()})
  *     &rarr; {@code STARTING} &rarr; {@code STARTED};
  *     <li>{@link #stop()}: {@code STARTED} &rarr; {@code STOPPING} &rarr; {@code STOPPED};
- *     <li>any failure during {@code start()} or {@code stop()} &rarr; {@code FAILED}.
+ *     <li>a hook failure during {@code start()} or {@code stop()} &rarr; {@code FAILED}; an exception
+ *     thrown by a listener during notification is handed to {@link #handleListenerError(Throwable)}
+ *     and by default does not fail the transition.
  * </ul>
  * A call to {@code start()} or {@code stop()} made in any other state throws
  * {@link InvalidStateException}: neither operation is ever silently ignored.
@@ -217,9 +219,12 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * from {@link #onStarted()} or {@link LifeCycle.Listener#onStarted(LifeCycle)} is an ordinary stop
      * transition in the {@code STARTED} state, not a reentrant call: the object legitimately ends stopped,
      * and this {@code start()} returns normally, having completed its own transition.
-     * If any step fails, {@link #onFailure(Ref)} is called, listeners are notified via
-     * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and the state is set to
-     * {@link LifeCycleStates#FAILED}.
+     * A failure in a hook step (1, 3, 5) calls {@link #onFailure(Ref)}, notifies listeners via
+     * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and sets the state to
+     * {@link LifeCycleStates#FAILED}. A failure in a notification step (2, 6) is not a start failure:
+     * its exception goes to {@link #handleListenerError(Throwable)}, which by default restores the
+     * interrupt flag and logs the error, and the transition completes as {@code STARTED}; an override
+     * may rethrow to turn it into a start failure.
      *
      * @throws Exception the start failure (possibly replaced by {@link #onFailure(Ref)}), if it returned
      *                   {@link FailureAction#RETHROW}, or an exception thrown during failure handling
@@ -270,9 +275,12 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * from {@link #onStopped()} or {@link LifeCycle.Listener#onStopped(LifeCycle)} is an ordinary restart
      * from the {@code STOPPED} state, not a reentrant call, and this {@code stop()} returns normally,
      * having completed its own transition.
-     * If any step fails, {@link #onFailure(Ref)} is called, listeners are notified via
-     * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and the state is set to
-     * {@link LifeCycleStates#FAILED}.
+     * A failure in a hook step (1, 3, 5) calls {@link #onFailure(Ref)}, notifies listeners via
+     * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and sets the state to
+     * {@link LifeCycleStates#FAILED}. A failure in a notification step (2, 6) is not a stop failure:
+     * its exception goes to {@link #handleListenerError(Throwable)}, which by default restores the
+     * interrupt flag and logs the error, and the transition completes as {@code STOPPED}; an override
+     * may rethrow to turn it into a stop failure.
      *
      * @throws Exception the stop failure (possibly replaced by {@link #onFailure(Ref)}), if it returned
      *                   {@link FailureAction#RETHROW}, or an exception thrown during failure handling

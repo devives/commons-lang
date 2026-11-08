@@ -121,7 +121,7 @@ public class DefaultLifeCycleContainerTest {
     }
 
     /**
-     * LC-02: контейнер обязан поддерживать реентраный {@code addItem} в момент старта
+     * Контейнер обязан поддерживать реентраный {@code addItem} в момент старта
      * (переход STARTING). Элемент, добавленный из {@code onStart} другого элемента,
      * запускается немедленно — иначе он молча оставался незапущенным: обход живого
      * {@code itemSet} давал {@code ConcurrentModificationException} или терял элемент,
@@ -155,7 +155,7 @@ public class DefaultLifeCycleContainerTest {
     }
 
     /**
-     * LC-02 (вариант «молча незапущенный элемент»): {@code addItem} из {@code onStart}
+     * Вариант «молча незапущенный элемент»: {@code addItem} из {@code onStart}
      * последнего элемента — нового {@code next()} у итератора не было, исключения не было,
      * контейнер становился STARTED с не запущенным элементом внутри.
      * Ожидается: добавленный элемент реально запущен к завершению {@code start()}.
@@ -180,7 +180,7 @@ public class DefaultLifeCycleContainerTest {
     }
 
     /**
-     * LC-02: контейнер обязан поддерживать реентраный {@code removeItem} в момент старта.
+     * Контейнер обязан поддерживать реентраный {@code removeItem} в момент старта.
      * Удаление ещё не запущенного элемента из {@code onStart} другого элемента: элемент
      * не должен ни запуститься, ни остаться в контейнере; обход не должен падать
      * ({@code ConcurrentModificationException}) и не должен запустить удалённый элемент
@@ -273,6 +273,106 @@ public class DefaultLifeCycleContainerTest {
         ), events);
         Assertions.assertTrue(item1.isStarted());
         Assertions.assertTrue(extra.isStarted());
+    }
+
+    /**
+     * Учёт запущенных элементов обязан строиться по идентичности, а не по
+     * {@code equals}/{@code hashCode} компонента. Компонент легально мутирует своё
+     * состояние (и вместе с ним {@code hashCode}) в {@code onStart} — типичный элемент,
+     * ведущий счётчик обработанного. Ожидается: {@code stop()} контейнера останавливает
+     * такой элемент. Сегодня {@code startedItemSet.remove(item)} промахивается по новому
+     * бакету: {@code onStop} не вызывается никогда, а контейнер рапортует {@code STOPPED}
+     * с работающим элементом внутри.
+     */
+    @Test
+    public void stop_itemHashCodeDriftedAfterAdd_itemStopped() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<DriftLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final DriftLifeCycle item = new DriftLifeCycle("drift", events);
+        final int hashBeforeAdd = item.hashCode();
+
+        container.addItem(item);
+        container.start();
+
+        Assertions.assertNotEquals(hashBeforeAdd, item.hashCode(), "предусловие: hashCode реально сдвинулся после addItem");
+
+        container.stop();
+
+        Assertions.assertEquals(Arrays.asList("start:drift", "stop:drift"), events);
+        Assertions.assertTrue(item.isStopped());
+        Assertions.assertTrue(container.isStopped());
+    }
+
+    /**
+     * Второй фасет: {@code removeItem} обязан вынуть элемент с уехавшим
+     * {@code hashCode} — и остановить его, если он запущен. Сегодня {@code itemSet.remove(item)}
+     * тоже промахивается: элемент физически остаётся в {@code getItems()} (проверка
+     * итератором — {@code contains()} с уехавшим хешем врёт) и никогда не останавливается.
+     */
+    @Test
+    public void removeItem_itemHashCodeDriftedAfterAdd_itemStoppedAndRemoved() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<DriftLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final DriftLifeCycle item = new DriftLifeCycle("drift", events);
+
+        container.addItem(item);
+        container.start();
+
+        container.removeItem(item);
+
+        Assertions.assertEquals(Arrays.asList("start:drift", "stop:drift"), events);
+        Assertions.assertTrue(item.isStopped());
+        Assertions.assertFalse(container.getItems().iterator().hasNext(), "элемент обязан покинуть itemSet");
+    }
+
+    /**
+     * Элемент, сдвигающий {@code hashCode} после регистрации: {@code processed} меняется
+     * в {@code onStart}/{@code onStop}. {@code equals} — идентичность, поэтому сам компонент
+     * контракт {@code equals}/{@code hashCode} не нарушает; нарушается допущение контейнера
+     * о стабильности хеша в bookkeeping-множествах.
+     */
+    private static final class DriftLifeCycle extends AbstractLifeCycle {
+
+        private final String name;
+        private final List<String> events;
+        private int processed;
+
+        private DriftLifeCycle(String name, List<String> events) {
+            this.name = name;
+            this.events = events;
+        }
+
+        @Override
+        protected void onStart() {
+            events.add("start:" + name);
+            processed++;
+        }
+
+        @Override
+        protected void onStop() {
+            events.add("stop:" + name);
+            processed++;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return this == obj;
+        }
+
+        @Override
+        public int hashCode() {
+            return name.hashCode() * 31 + processed;
+        }
+
+        @Override
+        public boolean isStarted() {
+            return super.isStarted();
+        }
+
+        @Override
+        public boolean isStopped() {
+            return super.isStopped();
+        }
     }
 
     /**

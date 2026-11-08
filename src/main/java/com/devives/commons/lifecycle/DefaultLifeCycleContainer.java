@@ -24,19 +24,24 @@ import java.util.*;
 
 /**
  * Не синхронизированная реализация контейнера элементов с жизненным циклом.
+ * <p>
+ * Учёт элементов (проверка дубликата при добавлении, гейт остановки) ведётся по
+ * идентичности экземпляра: {@code equals}/{@code hashCode} самого компонента в нём не
+ * участвуют и могут быть любыми, в том числе нестабильными. Порядок регистрации и
+ * запуска — порядок {@link #addItem}, остановка — в обратном порядке.
  *
  * @param <T> тип элементов контейнера.
  */
 public final class DefaultLifeCycleContainer<T extends LifeCycle> extends AbstractLifeCycle implements LifeCycleContainer<T> {
     private static final long serialVersionUID = 1L;
     /**
-     * Содержит список управляемых элементов.
+     * Содержит ключи управляемых элементов в порядке регистрации.
      */
-    private final LinkedHashSet<T> itemSet = new LinkedHashSet<T>();
+    private final LinkedHashSet<ItemKey> itemSet = new LinkedHashSet<ItemKey>();
     /**
-     * Содержит множество запущенных элементов.
+     * Содержит ключи запущенных элементов.
      */
-    private final LinkedHashSet<T> startedItemSet = new LinkedHashSet<T>();
+    private final LinkedHashSet<ItemKey> startedItemSet = new LinkedHashSet<ItemKey>();
 
     /**
      * Создаёт пустой контейнер в состоянии {@link LifeCycleStates#STOPPED}.
@@ -51,73 +56,103 @@ public final class DefaultLifeCycleContainer<T extends LifeCycle> extends Abstra
      * немедленно — реентраный вызов из {@code onStart} другого элемента не должен терять
      * элемент незапущенным. Остановленный, останавливающийся или отказавший контейнер
      * только регистрирует элемент: он будет запущен при следующем {@link #start()}.
+     * <p>
+     * Дубликатом считается тот же экземпляр; {@code equals}/{@code hashCode} компонента
+     * в проверке не участвуют.
      */
     public void addItem(T lifeCycle) {
         Objects.requireNonNull(lifeCycle, "Item cannot be null");
-        if (!itemSet.add(lifeCycle)) {
+        final ItemKey key = new ItemKey(lifeCycle);
+        if (!itemSet.add(key)) {
             throw new IllegalArgumentException("A duplicate element in a container.");
         }
         if (isStarted() || isStarting()) {
             Try.runnable(() -> {
-                internalStartItem(lifeCycle);
+                internalStartItem(key);
             }).onCatch((th) -> {
-                itemSet.remove(lifeCycle);
+                itemSet.remove(key);
                 throw th;
             }).run();
         }
     }
 
-    /**
-     * Удаляет элемент из контейнера, останавливая его, если он был запущен.
-     * <p>
-     * Удаление ещё не остановленного элемента во время остановки контейнера
-     * (переход {@code STOPPING}) останавливает его вне очереди — немедленно, а не
-     * в обратном порядке обхода остановки; текущий обход остановки такой элемент
-     * после этого пропускает. Реентраный вызов из {@code onStart}/{@code onStop}
-     * другого элемента поддерживается.
-     */
     public void removeItem(T lifeCycle) {
         Objects.requireNonNull(lifeCycle, "Item cannot be null");
+        final ItemKey key = new ItemKey(lifeCycle);
         try {
-            internalStopItem(lifeCycle);
+            internalStopItem(key);
         } finally {
-            itemSet.remove(lifeCycle);
+            itemSet.remove(key);
         }
     }
 
     @Override
     public Collection<T> getItems() {
-        return Collections.unmodifiableCollection(itemSet);
+        final List<T> items = new ArrayList<T>(itemSet.size());
+        for (ItemKey key : itemSet) {
+            items.add(asItem(key));
+        }
+        return Collections.unmodifiableList(items);
     }
 
-    private void internalStartItem(T lifeCycle) {
-        if (startedItemSet.add(lifeCycle)) {
+    /**
+     * Ключ элемента — identity-ключ: {@code equals}/{@code hashCode} построены на ссылке на
+     * экземпляр и не зависят от {@code equals}/{@code hashCode}, которые задал сам компонент
+     * (они могут быть и нестабильными). {@link System#identityHashCode} не меняется
+     * за всё время жизни экземпляра. {@link LinkedHashSet} по таким ключам сохраняет порядок
+     * регистрации.
+     */
+    private static final class ItemKey {
+
+        private final LifeCycle item;
+
+        private ItemKey(LifeCycle item) {
+            this.item = item;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof ItemKey && ((ItemKey) obj).item == item;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(item);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private T asItem(ItemKey key) {
+        return (T) key.item;
+    }
+
+    private void internalStartItem(ItemKey key) {
+        if (startedItemSet.add(key)) {
             try {
-                lifeCycle.start();
+                key.item.start();
             } catch (Throwable th) {
-                startedItemSet.remove(lifeCycle);
+                startedItemSet.remove(key);
                 throw ExceptionUtils.asUnchecked(th);
             }
         }
     }
 
-    private void internalStopItem(T lifeCycle) {
-        if (startedItemSet.remove(lifeCycle)) {
+    private void internalStopItem(ItemKey key) {
+        if (startedItemSet.remove(key)) {
             try {
-                lifeCycle.stop();
+                key.item.stop();
             } catch (Exception e) {
                 throw ExceptionUtils.asUnchecked(e);
             }
         }
     }
 
-    @SuppressWarnings("unchecked")
     private void internalStopItems() {
         final List<Throwable> collector = new ArrayList<>();
-        final LifeCycle[] array = itemSet.toArray(new LifeCycle[0]);
+        final ItemKey[] array = itemSet.toArray(new ItemKey[0]);
         for (int i = array.length - 1; i >= 0; i--) {
             try {
-                internalStopItem((T) array[i]);
+                internalStopItem(array[i]);
             } catch (Throwable e) {
                 collector.add(e);
             }
@@ -128,11 +163,11 @@ public final class DefaultLifeCycleContainer<T extends LifeCycle> extends Abstra
     private void internalStartItems() {
         // При исключении на старте любого элемента, исключение будет передано в {@link #onFailure).
         // Обход идёт по снимку: реентраные addItem/removeItem из onStart элементов не должны
-        // ломать обход живого множества (LC-02). Удалённые во время перехода элементы
+        // ломать обход живого множества. Удалённые во время перехода элементы
         // пропускаются; добавленные запускаются немедленно в addItem и в снимок не входят.
-        for (T lifeCycle : new ArrayList<>(itemSet)) {
-            if (itemSet.contains(lifeCycle)) {
-                internalStartItem(lifeCycle);
+        for (ItemKey key : new ArrayList<>(itemSet)) {
+            if (itemSet.contains(key)) {
+                internalStartItem(key);
             }
         }
     }

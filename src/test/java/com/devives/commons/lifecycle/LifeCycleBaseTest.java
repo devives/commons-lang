@@ -187,6 +187,56 @@ public class LifeCycleBaseTest {
     }
 
     /**
+     * {@code FAILED} ставится последним шагом обработки падения, поэтому и хук
+     * {@code onFailure}, и {@code Listener.onFailure} видят этап падения: при отказе
+     * {@code onStart()} это {@code STARTING}.
+     */
+    @Test
+    public void start_failureOnStart_hookAndListenerSeeStartingState() {
+        final StateCapturingLifeCycle lifeCycle = new StateCapturingLifeCycle(new RuntimeException("start failed"), null);
+
+        Assertions.assertThrows(RuntimeException.class, lifeCycle::start);
+
+        Assertions.assertEquals(LifeCycleStates.STARTING, lifeCycle.stateInOnFailure);
+        Assertions.assertEquals(LifeCycleStates.STARTING, lifeCycle.stateInListener);
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    /**
+     * Симметрично остановке: при отказе {@code onStop()} и хук {@code onFailure},
+     * и {@code Listener.onFailure} видят {@code STOPPING}.
+     */
+    @Test
+    public void stop_failureOnStop_hookAndListenerSeeStoppingState() throws Exception {
+        final StateCapturingLifeCycle lifeCycle = new StateCapturingLifeCycle(null, new RuntimeException("stop failed"));
+        lifeCycle.start();
+
+        Assertions.assertThrows(RuntimeException.class, lifeCycle::stop);
+
+        Assertions.assertEquals(LifeCycleStates.STOPPING, lifeCycle.stateInOnFailure);
+        Assertions.assertEquals(LifeCycleStates.STOPPING, lifeCycle.stateInListener);
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    /**
+     * {@code stop()} после падения бросает {@link InvalidStateException}, не вызывая
+     * {@code onStopping}/{@code onStop}: ресурсы уже освобождены в {@code onFailure},
+     * повторный проход по ним — двойное освобождение.
+     */
+    @Test
+    public void stop_afterFailure_throwsWithoutRunningStopHooks() throws Exception {
+        final FailedStartLifeCycle lifeCycle = new FailedStartLifeCycle();
+        lifeCycle.start();
+        Assertions.assertTrue(lifeCycle.isFailed());
+
+        Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
+
+        Assertions.assertEquals(0, lifeCycle.stoppingCount);
+        Assertions.assertEquals(0, lifeCycle.stopCount);
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    /**
      * Начальными могут быть только {@link LifeCycleStates#STARTED}, {@link LifeCycleStates#STOPPED}
      * и {@link LifeCycleStates#FAILED} — состояния, из которых применимы {@code start()}/{@code stop()};
      * принимаются и конструктором с состоянием, и конструктором с держателем.
@@ -522,6 +572,59 @@ public class LifeCycleBaseTest {
         @Override
         protected void handleListenerError(Throwable throwable) {
             throw listenerFailure_;
+        }
+    }
+
+    /**
+     * Запоминает текущее состояние в момент вызова хука {@code onFailure} и
+     * {@code Listener.onFailure}.
+     */
+    private static final class StateCapturingLifeCycle extends DefaultFailureLifeCycle {
+        private State stateInOnFailure;
+        private State stateInListener;
+
+        private StateCapturingLifeCycle(RuntimeException startFailure, RuntimeException stopFailure) {
+            super(startFailure, stopFailure);
+            addListener(new LifeCycle.Listener() {
+                @Override
+                public void onFailure(LifeCycle object, Throwable throwable) {
+                    stateInListener = getStateHolder().get();
+                }
+            });
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            stateInOnFailure = getStateHolder().get();
+            return FailureAction.RETHROW;
+        }
+    }
+
+    /**
+     * Падает на старте (падение подавляется), считает вызовы {@code onStopping}/{@code onStop}.
+     */
+    private static final class FailedStartLifeCycle extends AbstractLifeCycle {
+        private int stoppingCount;
+        private int stopCount;
+
+        @Override
+        protected void onStart() {
+            throw new RuntimeException("start failed");
+        }
+
+        @Override
+        protected void onStopping() {
+            stoppingCount++;
+        }
+
+        @Override
+        protected void onStop() {
+            stopCount++;
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            return FailureAction.SUPPRESS;
         }
     }
 

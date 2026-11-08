@@ -24,13 +24,13 @@ import com.devives.commons.state.StateHolderImpl;
  * An abstract implementation of a closable resource with lifecycle state management.
  * <p>
  * Subclasses implement {@link #onClose()} to release resources. The framework guarantees
- * that {@code onClose()} is called exactly once when {@link #close()} is invoked.
+ * that {@code onClose()} is called exactly once by sequential {@link #close()} calls.
  * </p>
  * <p>
- * This class is NOT thread-safe. Concurrent calls to {@link #close()} are guarded by state
- * checks (only one transition from {@code OPENED} to {@code CLOSING} is allowed), but
- * subclasses must ensure that their {@code onClose()} implementation does not access shared
- * mutable state from multiple threads.
+ * This class is NOT thread-safe. Its state holder is a single-threaded
+ * {@link StateHolderImpl}, so the guard in {@link #close()} is not atomic: concurrent
+ * {@code close()} calls may both pass it and close the object twice. Use
+ * {@link AbstractSynchronizedCloseable} when the object may be closed concurrently.
  * </p>
  *
  * @since 0.3.0

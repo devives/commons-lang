@@ -82,6 +82,7 @@ import java.util.logging.Logger;
  * see the new state and either perform their own transition or fail with {@link InvalidStateException},
  * depending on that state.
  */
+@SuppressWarnings("serial")
 abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
 
     private static final long serialVersionUID = 1L;

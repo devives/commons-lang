@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
@@ -117,6 +118,207 @@ public class DefaultLifeCycleContainerTest {
         final Collection<RecordingLifeCycle> items = container.getItems();
 
         Assertions.assertThrows(UnsupportedOperationException.class, () -> items.remove(item));
+    }
+
+    /**
+     * LC-02: контейнер обязан поддерживать реентраный {@code addItem} в момент старта
+     * (переход STARTING). Элемент, добавленный из {@code onStart} другого элемента,
+     * запускается немедленно — иначе он молча оставался незапущенным: обход живого
+     * {@code itemSet} давал {@code ConcurrentModificationException} или терял элемент,
+     * добавленного на последнем шаге.
+     */
+    @Test
+    public void addItem_startingContainer_itemStartedImmediately() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<HookedLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final HookedLifeCycle item3 = new HookedLifeCycle("item3", events, null, null);
+        final HookedLifeCycle item1 = new HookedLifeCycle("item1", events, () -> container.addItem(item3), null);
+        final HookedLifeCycle item2 = new HookedLifeCycle("item2", events, null, null);
+
+        container.addItem(item1);
+        container.addItem(item2);
+
+        container.start();
+
+        Assertions.assertTrue(item1.isStarted());
+        Assertions.assertTrue(item2.isStarted());
+        Assertions.assertTrue(item3.isStarted());
+        Assertions.assertTrue(container.getItems().contains(item3));
+        Assertions.assertTrue(container.isStarted());
+
+        container.stop();
+
+        Assertions.assertTrue(item1.isStopped());
+        Assertions.assertTrue(item2.isStopped());
+        Assertions.assertTrue(item3.isStopped());
+        Assertions.assertTrue(container.isStopped());
+    }
+
+    /**
+     * LC-02 (вариант «молча незапущенный элемент»): {@code addItem} из {@code onStart}
+     * последнего элемента — нового {@code next()} у итератора не было, исключения не было,
+     * контейнер становился STARTED с не запущенным элементом внутри.
+     * Ожидается: добавленный элемент реально запущен к завершению {@code start()}.
+     */
+    @Test
+    public void addItem_startingContainerFromLastItem_itemStarted() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<HookedLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final HookedLifeCycle item3 = new HookedLifeCycle("item3", events, null, null);
+        final HookedLifeCycle item1 = new HookedLifeCycle("item1", events, null, null);
+        final HookedLifeCycle item2 = new HookedLifeCycle("item2", events, () -> container.addItem(item3), null);
+
+        container.addItem(item1);
+        container.addItem(item2);
+
+        container.start();
+
+        Assertions.assertEquals(Arrays.asList("start:item1", "start:item2", "start:item3"), events);
+        Assertions.assertTrue(item3.isStarted());
+        Assertions.assertTrue(container.getItems().contains(item3));
+        Assertions.assertTrue(container.isStarted());
+    }
+
+    /**
+     * LC-02: контейнер обязан поддерживать реентраный {@code removeItem} в момент старта.
+     * Удаление ещё не запущенного элемента из {@code onStart} другого элемента: элемент
+     * не должен ни запуститься, ни остаться в контейнере; обход не должен падать
+     * ({@code ConcurrentModificationException}) и не должен запустить удалённый элемент
+     * «по снимку».
+     */
+    @Test
+    public void removeItem_startingContainer_itemNotStartedAndRemoved() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<HookedLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final HookedLifeCycle item2 = new HookedLifeCycle("item2", events, null, null);
+        final HookedLifeCycle item1 = new HookedLifeCycle("item1", events, () -> container.removeItem(item2), null);
+
+        container.addItem(item1);
+        container.addItem(item2);
+
+        container.start();
+
+        Assertions.assertEquals(Arrays.asList("start:item1"), events);
+        Assertions.assertTrue(item1.isStarted());
+        Assertions.assertFalse(item2.isStarted());
+        Assertions.assertFalse(container.getItems().contains(item2));
+        Assertions.assertTrue(container.isStarted());
+
+        container.stop();
+
+        Assertions.assertEquals(Arrays.asList("start:item1", "stop:item1"), events);
+        Assertions.assertTrue(container.isStopped());
+    }
+
+    /**
+     * Контейнер обязан поддерживать реентраный {@code removeItem} в момент остановки
+     * (переход STOPPING). Удаление ещё не остановленного элемента из {@code onStop}
+     * другого элемента останавливает его вне очереди — немедленно, а текущий обход
+     * остановки пропускает уже остановленный элемент. Итог: каждый элемент остановлен
+     * ровно один раз, удалённый элемент не остаётся в контейнере.
+     */
+    @Test
+    public void removeItem_stoppingContainer_itemStoppedOutOfTurnAndRemoved() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<HookedLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final HookedLifeCycle item1 = new HookedLifeCycle("item1", events, null, null);
+        final HookedLifeCycle item2 = new HookedLifeCycle("item2", events, null, null);
+        final HookedLifeCycle item3 = new HookedLifeCycle("item3", events, null, () -> container.removeItem(item1));
+
+        container.addItem(item1);
+        container.addItem(item2);
+        container.addItem(item3);
+
+        container.start();
+        container.stop();
+
+        Assertions.assertEquals(Arrays.asList(
+                "start:item1", "start:item2", "start:item3",
+                "stop:item3", "stop:item1", "stop:item2"
+        ), events);
+        Assertions.assertTrue(item1.isStopped());
+        Assertions.assertTrue(item2.isStopped());
+        Assertions.assertTrue(item3.isStopped());
+        Assertions.assertFalse(container.getItems().contains(item1));
+        Assertions.assertEquals(2, container.getItems().size());
+        Assertions.assertTrue(container.isStopped());
+    }
+
+    /**
+     * Контейнер обязан поддерживать реентраный {@code addItem} в момент остановки
+     * (переход STOPPING). Такой элемент регистрируется в контейнере, но не запускается
+     * во время уходящей остановки — он запускается при следующем {@code start()}.
+     */
+    @Test
+    public void addItem_stoppingContainer_itemRegisteredAndStartedOnNextStart() throws Exception {
+        final List<String> events = new ArrayList<>();
+        final DefaultLifeCycleContainer<HookedLifeCycle> container = new DefaultLifeCycleContainer<>();
+        final HookedLifeCycle extra = new HookedLifeCycle("extra", events, null, null);
+        final HookedLifeCycle item1 = new HookedLifeCycle("item1", events, null, () -> container.addItem(extra));
+
+        container.addItem(item1);
+
+        container.start();
+        container.stop();
+
+        Assertions.assertEquals(Arrays.asList("start:item1", "stop:item1"), events);
+        Assertions.assertFalse(extra.isStarted());
+        Assertions.assertTrue(container.getItems().contains(extra));
+        Assertions.assertTrue(container.isStopped());
+
+        container.start();
+
+        Assertions.assertEquals(Arrays.asList(
+                "start:item1", "stop:item1", "start:item1", "start:extra"
+        ), events);
+        Assertions.assertTrue(item1.isStarted());
+        Assertions.assertTrue(extra.isStarted());
+    }
+
+    /**
+     * Элемент с жизненным циклом, выполняющий дополнительный action в {@code onStart}/{@code onStop}
+     * после регистрации собственного события. Используется для реентраных вызовов
+     * {@code addItem}/{@code removeItem} из хуков во время перехода контейнера.
+     */
+    private static final class HookedLifeCycle extends AbstractLifeCycle {
+
+        private final String name;
+        private final List<String> events;
+        private final Runnable onStartAction;
+        private final Runnable onStopAction;
+
+        private HookedLifeCycle(String name, List<String> events, Runnable onStartAction, Runnable onStopAction) {
+            this.name = name;
+            this.events = events;
+            this.onStartAction = onStartAction;
+            this.onStopAction = onStopAction;
+        }
+
+        @Override
+        protected void onStart() {
+            events.add("start:" + name);
+            if (onStartAction != null) {
+                onStartAction.run();
+            }
+        }
+
+        @Override
+        protected void onStop() {
+            events.add("stop:" + name);
+            if (onStopAction != null) {
+                onStopAction.run();
+            }
+        }
+
+        @Override
+        public boolean isStarted() {
+            return super.isStarted();
+        }
+
+        @Override
+        public boolean isStopped() {
+            return super.isStopped();
+        }
     }
 
     private static final class RecordingLifeCycle extends AbstractLifeCycle {

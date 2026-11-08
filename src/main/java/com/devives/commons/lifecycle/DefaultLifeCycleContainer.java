@@ -44,12 +44,20 @@ public final class DefaultLifeCycleContainer<T extends LifeCycle> extends Abstra
     public DefaultLifeCycleContainer() {
     }
 
+    /**
+     * Добавляет элемент в контейнер.
+     * <p>
+     * Запущенный или стартующий контейнер (переход {@code STARTING}) запускает элемент
+     * немедленно — реентраный вызов из {@code onStart} другого элемента не должен терять
+     * элемент незапущенным. Остановленный, останавливающийся или отказавший контейнер
+     * только регистрирует элемент: он будет запущен при следующем {@link #start()}.
+     */
     public void addItem(T lifeCycle) {
         Objects.requireNonNull(lifeCycle, "Item cannot be null");
         if (!itemSet.add(lifeCycle)) {
             throw new IllegalArgumentException("A duplicate element in a container.");
         }
-        if (isStarted()) {
+        if (isStarted() || isStarting()) {
             Try.runnable(() -> {
                 internalStartItem(lifeCycle);
             }).onCatch((th) -> {
@@ -59,6 +67,15 @@ public final class DefaultLifeCycleContainer<T extends LifeCycle> extends Abstra
         }
     }
 
+    /**
+     * Удаляет элемент из контейнера, останавливая его, если он был запущен.
+     * <p>
+     * Удаление ещё не остановленного элемента во время остановки контейнера
+     * (переход {@code STOPPING}) останавливает его вне очереди — немедленно, а не
+     * в обратном порядке обхода остановки; текущий обход остановки такой элемент
+     * после этого пропускает. Реентраный вызов из {@code onStart}/{@code onStop}
+     * другого элемента поддерживается.
+     */
     public void removeItem(T lifeCycle) {
         Objects.requireNonNull(lifeCycle, "Item cannot be null");
         try {
@@ -110,7 +127,14 @@ public final class DefaultLifeCycleContainer<T extends LifeCycle> extends Abstra
 
     private void internalStartItems() {
         // При исключении на старте любого элемента, исключение будет передано в {@link #onFailure).
-        itemSet.forEach(this::internalStartItem);
+        // Обход идёт по снимку: реентраные addItem/removeItem из onStart элементов не должны
+        // ломать обход живого множества (LC-02). Удалённые во время перехода элементы
+        // пропускаются; добавленные запускаются немедленно в addItem и в снимок не входят.
+        for (T lifeCycle : new ArrayList<>(itemSet)) {
+            if (itemSet.contains(lifeCycle)) {
+                internalStartItem(lifeCycle);
+            }
+        }
     }
 
     @Override

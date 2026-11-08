@@ -20,6 +20,8 @@ import com.devives.commons.lang.ref.Ref;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 public class LifeCycleBaseTest {
 
     @Test
@@ -108,6 +110,72 @@ public class LifeCycleBaseTest {
         Assertions.assertEquals(1, lifeCycle.startCount);
     }
 
+    @Test
+    public void start_onFailureThrows_rethrowsFailureHandlingErrorWithOriginalSuppressed() {
+        final RuntimeException original = new RuntimeException("start failed");
+        final IllegalStateException cleanupFailure = new IllegalStateException("cleanup failed");
+        final AbstractLifeCycle lifeCycle = new CleanupFailingLifeCycle(original, cleanupFailure);
+        final Ref<Throwable> published = Ref.ofNullable(null);
+        lifeCycle.addListener(new LifeCycle.Listener() {
+            @Override
+            public void onFailure(LifeCycle object, Throwable throwable) {
+                published.set(throwable);
+            }
+        });
+
+        final RuntimeException actual = Assertions.assertThrows(RuntimeException.class, lifeCycle::start);
+
+        Assertions.assertSame(cleanupFailure, actual);
+        Assertions.assertTrue(Arrays.asList(actual.getSuppressed()).contains(original),
+                () -> Arrays.toString(actual.getSuppressed()));
+        Assertions.assertSame(original, published.get());
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    @Test
+    public void start_onFailureRethrowsReceivedFailure_rethrowsItWithoutSelfSuppression() {
+        final RuntimeException original = new RuntimeException("start failed");
+        final AbstractLifeCycle lifeCycle = new RethrowingFailureLifeCycle(original);
+
+        final RuntimeException actual = Assertions.assertThrows(RuntimeException.class, lifeCycle::start);
+
+        Assertions.assertSame(original, actual);
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    @Test
+    public void start_onFailureWrapsReceivedFailure_rethrowsWrapperWithoutCycle() {
+        final RuntimeException original = new RuntimeException("start failed");
+        final AbstractLifeCycle lifeCycle = new WrappingFailureLifeCycle(original);
+
+        final IllegalStateException actual = Assertions.assertThrows(IllegalStateException.class, lifeCycle::start);
+
+        Assertions.assertSame(original, actual.getCause());
+        Assertions.assertFalse(Arrays.asList(original.getSuppressed()).contains(actual),
+                () -> Arrays.toString(original.getSuppressed()));
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    @Test
+    public void start_failureListenerErrorRethrown_rethrowsItWithOriginalSuppressed() {
+        final RuntimeException original = new RuntimeException("start failed");
+        final RuntimeException listenerFailure = new RuntimeException("listener error handler failed");
+        final AbstractLifeCycle lifeCycle = new RethrowingListenerErrorLifeCycle(original, listenerFailure);
+        lifeCycle.addListener(new LifeCycle.Listener() {
+            @Override
+            public void onFailure(LifeCycle object, Throwable throwable) {
+                throw new IllegalStateException("listener.onFailure failed");
+            }
+        });
+
+        final RuntimeException actual = Assertions.assertThrows(RuntimeException.class, lifeCycle::start);
+
+        Assertions.assertSame(listenerFailure, actual);
+        Assertions.assertTrue(Arrays.asList(actual.getSuppressed()).contains(original),
+                () -> Arrays.toString(actual.getSuppressed()));
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
     private static class DefaultFailureLifeCycle extends AbstractLifeCycle {
         private final RuntimeException startFailure;
         private final RuntimeException stopFailure;
@@ -185,6 +253,70 @@ public class LifeCycleBaseTest {
         @Override
         protected boolean isStartAfterFailAllowed() {
             return false;
+        }
+    }
+
+    /**
+     * Бросает собственное исключение в {@code onFailure}, не связанное с исходным падением.
+     */
+    private static final class CleanupFailingLifeCycle extends DefaultFailureLifeCycle {
+        private final RuntimeException cleanupFailure_;
+
+        private CleanupFailingLifeCycle(RuntimeException startFailure, RuntimeException cleanupFailure) {
+            super(startFailure, null);
+            cleanupFailure_ = cleanupFailure;
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            throw cleanupFailure_;
+        }
+    }
+
+    /**
+     * Перебрасывает в {@code onFailure} то же самое исключение, которое получил.
+     */
+    private static final class RethrowingFailureLifeCycle extends DefaultFailureLifeCycle {
+
+        private RethrowingFailureLifeCycle(RuntimeException startFailure) {
+            super(startFailure, null);
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            throw (RuntimeException) thRef.get();
+        }
+    }
+
+    /**
+     * Бросает в {@code onFailure} обёртку полученного исключения.
+     */
+    private static final class WrappingFailureLifeCycle extends DefaultFailureLifeCycle {
+
+        private WrappingFailureLifeCycle(RuntimeException startFailure) {
+            super(startFailure, null);
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            throw new IllegalStateException(thRef.get());
+        }
+    }
+
+    /**
+     * Переопределяет {@code handleListenerError} так, чтобы он перебрасывал собственное исключение.
+     */
+    private static final class RethrowingListenerErrorLifeCycle extends DefaultFailureLifeCycle {
+        private final RuntimeException listenerFailure_;
+
+        private RethrowingListenerErrorLifeCycle(RuntimeException startFailure, RuntimeException listenerFailure) {
+            super(startFailure, null);
+            listenerFailure_ = listenerFailure;
+        }
+
+        @Override
+        protected void handleListenerError(Throwable throwable) {
+            throw listenerFailure_;
         }
     }
 

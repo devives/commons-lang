@@ -17,7 +17,14 @@
 package com.devives.commons.lifecycle;
 
 import com.devives.commons.lang.ref.Ref;
+import com.devives.commons.publisher.Publishers;
 import com.devives.commons.state.InvalidStateException;
+import com.devives.commons.state.State;
+import com.devives.commons.state.StateFactory;
+import com.devives.commons.state.StateHolder;
+import com.devives.commons.state.StateHolderImpl;
+import com.devives.commons.state.SynchronizedStateHolder;
+import com.devives.commons.state.SynchronizedStateHolderImpl;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -179,7 +186,106 @@ public class LifeCycleBaseTest {
         Assertions.assertTrue(lifeCycle.isFailed());
     }
 
+    /**
+     * Начальными могут быть только {@link LifeCycleStates#STARTED}, {@link LifeCycleStates#STOPPED}
+     * и {@link LifeCycleStates#FAILED} — состояния, из которых применимы {@code start()}/{@code stop()};
+     * принимаются и конструктором с состоянием, и конструктором с держателем.
+     */
+    @Test
+    public void constructor_allowedInitialStatesAccepted() {
+        final State[] states = {LifeCycleStates.STARTED, LifeCycleStates.STOPPED, LifeCycleStates.FAILED};
+        for (State state : states) {
+            Assertions.assertDoesNotThrow(() -> new NoOpLifeCycle(state));
+            Assertions.assertDoesNotThrow(() -> new NoOpLifeCycleWithHolder(new StateHolderImpl<>(state)));
+        }
+    }
+
+    /**
+     * Переходные константы {@link LifeCycleStates#STARTING}/{@link LifeCycleStates#STOPPING}
+     * в качестве начального состояния отвергаются: в свежесозданном объекте переход не может идти.
+     */
+    @Test
+    public void constructor_transitionState_throwsIllegalArgumentException() {
+        final State[] states = {LifeCycleStates.STARTING, LifeCycleStates.STOPPING};
+        for (State state : states) {
+            Assertions.assertThrows(IllegalArgumentException.class, () -> new NoOpLifeCycle(state));
+            Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> new NoOpLifeCycleWithHolder(new StateHolderImpl<>(state)));
+        }
+    }
+
+    @Test
+    public void constructor_foreignState_throwsIllegalArgumentException() {
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new NoOpLifeCycle(StateFactory.named("CUSTOM")));
+    }
+
+    @Test
+    public void constructor_foreignStateInHolder_throwsIllegalArgumentException() {
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new NoOpLifeCycleWithHolder(new StateHolderImpl<>(StateFactory.named("CUSTOM"))));
+    }
+
+    /**
+     * Конструкторы {@link AbstractSynchronizedLifeCycle} проверяют начальное состояние
+     * так же, как конструкторы {@link AbstractLifeCycle}.
+     */
+    @Test
+    public void synchronizedConstructor_initialStateValidation() {
+        final State[] allowed = {LifeCycleStates.STARTED, LifeCycleStates.STOPPED, LifeCycleStates.FAILED};
+        for (State state : allowed) {
+            Assertions.assertDoesNotThrow(() -> new NoOpSynchronizedLifeCycle(state));
+            Assertions.assertDoesNotThrow(
+                    () -> new NoOpSynchronizedLifeCycle(new SynchronizedStateHolderImpl<>(state)));
+        }
+        final State[] rejected = {LifeCycleStates.STARTING, LifeCycleStates.STOPPING, StateFactory.named("CUSTOM")};
+        for (State state : rejected) {
+            Assertions.assertThrows(IllegalArgumentException.class, () -> new NoOpSynchronizedLifeCycle(state));
+            Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> new NoOpSynchronizedLifeCycle(new SynchronizedStateHolderImpl<>(state)));
+        }
+    }
+
     private static class NoOpLifeCycle extends AbstractLifeCycle {
+        NoOpLifeCycle() {
+        }
+
+        NoOpLifeCycle(State initialState) {
+            super(initialState);
+        }
+
+        @Override
+        protected void onStart() throws Exception {
+        }
+
+        @Override
+        protected void onStop() throws Exception {
+        }
+    }
+
+    private static final class NoOpLifeCycleWithHolder extends AbstractLifeCycle {
+        NoOpLifeCycleWithHolder(StateHolder<State> stateHolder) {
+            super(stateHolder, Publishers.<LifeCycle.Listener>builder().build());
+        }
+
+        @Override
+        protected void onStart() throws Exception {
+        }
+
+        @Override
+        protected void onStop() throws Exception {
+        }
+    }
+
+    private static final class NoOpSynchronizedLifeCycle extends AbstractSynchronizedLifeCycle {
+        NoOpSynchronizedLifeCycle(State initialState) {
+            super(initialState);
+        }
+
+        NoOpSynchronizedLifeCycle(SynchronizedStateHolder<State> stateHolder) {
+            super(stateHolder, Publishers.<LifeCycle.Listener>builder().build());
+        }
+
         @Override
         protected void onStart() throws Exception {
         }

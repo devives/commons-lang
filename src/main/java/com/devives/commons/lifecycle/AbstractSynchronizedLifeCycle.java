@@ -46,7 +46,8 @@ public abstract class AbstractSynchronizedLifeCycle extends LifeCycleBase {
      * Creates a life cycle object in the specified state, with a {@link SynchronizedStateHolderImpl}
      * and a publisher with synchronized listeners that delivers events to listeners independently.
      *
-     * @param initialState the initial state.
+     * @param initialState the initial state, one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
+     * @throws IllegalArgumentException the state is not one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
      */
     public AbstractSynchronizedLifeCycle(State initialState) {
         this(new SynchronizedStateHolderImpl<>(initialState),
@@ -59,11 +60,14 @@ public abstract class AbstractSynchronizedLifeCycle extends LifeCycleBase {
     /**
      * Creates a life cycle object.
      *
-     * @param stateHolder holder of the current state; its current value is used as the initial state.
+     * @param stateHolder holder of the current state; its current value is used as the initial state,
+     *                    one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
      * @param publisher   publisher used to notify registered {@link LifeCycle.Listener}s.
+     * @throws IllegalArgumentException the current value of the holder is not one of
+     *                                  {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
      */
     public AbstractSynchronizedLifeCycle(SynchronizedStateHolder<State> stateHolder, Publisher<Listener> publisher) {
-        super(stateHolder, publisher);
+        super(AbstractLifeCycle.validateInitialState(stateHolder), publisher);
     }
 
     @Override

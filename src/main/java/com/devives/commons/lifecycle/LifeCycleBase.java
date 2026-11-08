@@ -27,7 +27,8 @@ import com.devives.commons.state.Stateful;
 
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.logging.Level;
+import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 /**
@@ -43,9 +44,11 @@ import java.util.logging.Logger;
  *     <li>{@link #start()}: {@code STOPPED} (or {@code FAILED}, see {@link #isStartAfterFailAllowed()})
  *     &rarr; {@code STARTING} &rarr; {@code STARTED};
  *     <li>{@link #stop()}: {@code STARTED} &rarr; {@code STOPPING} &rarr; {@code STOPPED};
- *     <li>a hook failure during {@code start()} or {@code stop()} &rarr; {@code FAILED}; an exception
- *     thrown by a listener during notification is handed to {@link #handleListenerError(Throwable)}
- *     and by default does not fail the transition.
+ *     <li>a hook failure during {@code start()} or {@code stop()} &rarr; {@code FAILED}; a failure of
+ *     listener notification is routed by the {@link Publisher}'s error handler — the standard subclasses
+ *     ({@link AbstractLifeCycle}, {@link AbstractSynchronizedLifeCycle}) wire it to their
+ *     {@code handleListenerError}, which by default logs the error without failing the transition, while
+ *     a handler that rethrows fails it. This class owns no publisher, so it notifies nobody.
  * </ul>
  * A call to {@code start()} or {@code stop()} made in any other state throws
  * {@link InvalidStateException}: neither operation is ever silently ignored.
@@ -68,7 +71,8 @@ import java.util.logging.Logger;
  *
  * <p><strong>Thread safety.</strong></p>
  * This class is not thread-safe by itself: it does no synchronization and relies entirely on the
- * supplied {@link StateHolder} and {@link Publisher}.
+ * {@link StateHolder} passed to its constructor and the {@link Publisher} returned by
+ * {@link #getPublisher()}.
  * <ul>
  *     <li>The transition into {@code STARTING}/{@code STOPPING} is a {@link StateHolder#trySet} call, which is
  *     atomic only if the holder makes it so. {@link com.devives.commons.state.StateHolderImpl} (used by
@@ -76,7 +80,8 @@ import java.util.logging.Logger;
  *     {@code start()}/{@code stop()} may run the operation more than once or interleave.
  *     <li>Hooks and listeners are called in the thread that called {@code start()}/{@code stop()};
  *     no lock is held while they run, unless a subclass takes one.
- *     <li>Thread safety of listener registration and notification is defined by the supplied {@link Publisher}.
+ *     <li>Thread safety of listener registration and notification is defined by the publisher
+ *     returned by {@link #getPublisher()}.
  * </ul>
  * {@link AbstractSynchronizedLifeCycle} runs the whole of {@code start()}/{@code stop()}, including hooks and
  * listener notification, under the lock of its {@link com.devives.commons.state.SynchronizedStateHolder}:
@@ -84,24 +89,26 @@ import java.util.logging.Logger;
  * see the new state and either perform their own transition or fail with {@link InvalidStateException},
  * depending on that state.
  */
-@SuppressWarnings("serial")
 abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
-
     private static final long serialVersionUID = 1L;
-    private static final Logger LOGGER = Logger.getLogger(LifeCycleBase.class.getName());
-    private final Publisher<Listener> publisher_;
     private volatile boolean startAfterFailAllowed_ = true;
+
+    /**
+     * The allowed initial states.
+     */
+    static final State[] ALLOWED_INITIAL_STATES = {
+            LifeCycleStates.STARTED,
+            LifeCycleStates.STOPPED, LifeCycleStates.FAILED
+    };
 
     /**
      * Creates a life cycle object.
      *
      * @param stateHolder holder of the current state; its current value is used as the initial state.
-     * @param publisher   publisher used to notify registered {@link LifeCycle.Listener}s.
-     * @throws NullPointerException if {@code publisher} is {@code null}.
+     * @throws IllegalArgumentException the current value is not one of {@link #ALLOWED_INITIAL_STATES}.
      */
-    protected LifeCycleBase(StateHolder<State> stateHolder, Publisher<Listener> publisher) {
-        super(stateHolder);
-        publisher_ = Objects.requireNonNull(publisher);
+    protected LifeCycleBase(StateHolder<State> stateHolder) {
+        super(validateInitialState(stateHolder));
     }
 
     /**
@@ -127,31 +134,43 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
 
     /**
      * Returns the publisher used to notify {@link LifeCycle.Listener}s.
+     * <p>
+     * This base class does not own a publisher: subclasses that support listeners declare one
+     * and override this method.
      *
-     * @return the publisher (non-null).
+     * @return {@link Optional#empty()} by default: the object has no publisher, notifies nobody
+     *         and cannot have listeners ({@link #addListener(Listener)} fails in that case).
      */
-    protected Publisher<Listener> getPublisher() {
-        return publisher_;
+    protected Optional<Publisher<Listener>> getPublisher() {
+        return Optional.empty();
     }
 
     /**
      * Registers a listener of life cycle events.
      *
      * @param listener the listener to register.
-     * @throws NullPointerException if {@code listener} is {@code null}.
+     * @throws NullPointerException  if {@code listener} is {@code null}.
+     * @throws IllegalStateException if {@link #getPublisher()} is empty: the object has no publisher
+     *                               and cannot have listeners.
      */
     protected void addListener(Listener listener) {
-        publisher_.getListeners().add(Objects.requireNonNull(listener));
+        Objects.requireNonNull(listener);
+        getPublisher().orElseThrow(() -> new IllegalStateException("The publisher is not set: the object cannot have listeners."))
+                .getListeners().add(listener);
     }
 
     /**
      * Unregisters a previously registered listener of life cycle events.
      *
      * @param listener the listener to unregister.
-     * @throws NullPointerException if {@code listener} is {@code null}.
+     * @throws NullPointerException  if {@code listener} is {@code null}.
+     * @throws IllegalStateException if {@link #getPublisher()} is empty: the object has no publisher
+     *                               and cannot have listeners.
      */
     protected void removeListener(Listener listener) {
-        publisher_.getListeners().remove(Objects.requireNonNull(listener));
+        Objects.requireNonNull(listener);
+        getPublisher().orElseThrow(() -> new IllegalStateException("The publisher is not set: the object cannot have listeners."))
+                .getListeners().remove(listener);
     }
 
     /**
@@ -221,10 +240,11 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * and this {@code start()} returns normally, having completed its own transition.
      * A failure in a hook step (1, 3, 5) calls {@link #onFailure(Ref)}, notifies listeners via
      * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and sets the state to
-     * {@link LifeCycleStates#FAILED}. A failure in a notification step (2, 6) is not a start failure:
-     * its exception goes to {@link #handleListenerError(Throwable)}, which by default restores the
-     * interrupt flag and logs the error, and the transition completes as {@code STARTED}; an override
-     * may rethrow to turn it into a start failure.
+     * {@link LifeCycleStates#FAILED}. A failure in a notification step (2, 6) is routed by the
+     * {@link Publisher}'s error handler: in {@link AbstractLifeCycle} and {@link AbstractSynchronizedLifeCycle}
+     * it goes to {@code handleListenerError}, which by default restores the interrupt flag and logs the
+     * error, so the transition completes as {@code STARTED}; a handler that rethrows turns it into a
+     * start failure. This class itself has no publisher, so notification steps cannot fail here.
      *
      * @throws Exception the start failure (possibly replaced by {@link #onFailure(Ref)}), if it returned
      *                   {@link FailureAction#RETHROW}, or an exception thrown during failure handling
@@ -277,10 +297,11 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * having completed its own transition.
      * A failure in a hook step (1, 3, 5) calls {@link #onFailure(Ref)}, notifies listeners via
      * {@link LifeCycle.Listener#onFailure(LifeCycle, Throwable)} and sets the state to
-     * {@link LifeCycleStates#FAILED}. A failure in a notification step (2, 6) is not a stop failure:
-     * its exception goes to {@link #handleListenerError(Throwable)}, which by default restores the
-     * interrupt flag and logs the error, and the transition completes as {@code STOPPED}; an override
-     * may rethrow to turn it into a stop failure.
+     * {@link LifeCycleStates#FAILED}. A failure in a notification step (2, 6) is routed by the
+     * {@link Publisher}'s error handler: in {@link AbstractLifeCycle} and {@link AbstractSynchronizedLifeCycle}
+     * it goes to {@code handleListenerError}, which by default restores the interrupt flag and logs the
+     * error, so the transition completes as {@code STOPPED}; a handler that rethrows turns it into a
+     * stop failure. This class itself has no publisher, so notification steps cannot fail here.
      *
      * @throws Exception the stop failure (possibly replaced by {@link #onFailure(Ref)}), if it returned
      *                   {@link FailureAction#RETHROW}, or an exception thrown during failure handling
@@ -313,7 +334,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      */
     private void beginStart() throws Exception {
         onStarting();
-        publishStarting();
+        publish(listener -> listener.onStarting(this));
     }
 
     /**
@@ -328,7 +349,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      */
     private void endStart() throws Exception {
         onStarted();
-        publishStarted();
+        publish(listener -> listener.onStarted(this));
     }
 
     /**
@@ -363,7 +384,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      */
     private void beginStop() throws Exception {
         onStopping();
-        publishStopping();
+        publish(listener -> listener.onStopping(this));
     }
 
     /**
@@ -395,7 +416,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      */
     private void endStop() throws Exception {
         onStopped();
-        publishStopped();
+        publish(listener -> listener.onStopped(this));
     }
 
     /**
@@ -425,7 +446,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
         final Ref<FailureAction> action = Ref.of(FailureAction.RETHROW);
         ExceptionUtils.collectAndThrow(
                 () -> action.set(Objects.requireNonNull(onFailure(thRef))),
-                () -> publishFailure(thRef.get()),
+                () -> publish(listener -> listener.onFailure(this, thRef.get())),
                 () -> getStateHolder().set(LifeCycleStates.FAILED)
         );
         return action.get();
@@ -455,57 +476,36 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
         return FailureAction.RETHROW;
     }
 
-    private void publishStarting() {
-        try {
-            publisher_.publish(listener -> listener.onStarting(this));
-        } catch (Throwable th) {
-            handleListenerError(th);
-        }
-    }
-
-    private void publishStarted() {
-        try {
-            publisher_.publish(listener -> listener.onStarted(this));
-        } catch (Throwable th) {
-            handleListenerError(th);
-        }
-    }
-
-    private void publishStopping() {
-        try {
-            publisher_.publish(listener -> listener.onStopping(this));
-        } catch (Throwable th) {
-            handleListenerError(th);
-        }
-    }
-
-    private void publishStopped() {
-        try {
-            publisher_.publish(listener -> listener.onStopped(this));
-        } catch (Throwable th) {
-            handleListenerError(th);
-        }
-    }
-
-    private void publishFailure(Throwable th) {
-        try {
-            publisher_.publish(listener -> listener.onFailure(this, th));
-        } catch (Throwable th2) {
-            handleListenerError(th2);
-        }
+    /**
+     * Delivers a notification to the registered {@link LifeCycle.Listener}s if {@link #getPublisher()}
+     * is present; an object without a publisher notifies nobody.
+     * <p>
+     * How failures during delivery are handled is the {@link Publisher}'s responsibility: it routes them
+     * to its error handler ({@link AbstractLifeCycle} and {@link AbstractSynchronizedLifeCycle} wire it
+     * to {@code handleListenerError}, which logs without rethrowing). An exception that escapes the
+     * publisher propagates to the caller and fails the running transition.
+     *
+     * @param action the notification to deliver to each listener.
+     */
+    private void publish(Consumer<Listener> action) {
+        getPublisher().ifPresent(publisher -> publisher.publish(action));
     }
 
     /**
-     * Handles an exception thrown by a {@link LifeCycle.Listener} or by the {@link Publisher} while notifying listeners.
-     * <p>
-     * By default restores the interrupt flag for {@link InterruptedException} and logs the error;
-     * the life cycle operation continues. An override may throw a {@link RuntimeException} to abort
-     * the operation and move the object to the {@link LifeCycleStates#FAILED} state.
+     * Checks that the current value of {@code stateHolder} is one of {@link #ALLOWED_INITIAL_STATES}
+     * and returns the holder unchanged. Applied by {@link #LifeCycleBase(StateHolder)}, so every
+     * subclass that passes a holder through the {@code super(...)} chain inherits the check.
      *
-     * @param throwable the exception thrown during notification.
+     * @param stateHolder the holder to check.
+     * @return the same holder (non-null).
+     * @throws IllegalArgumentException the current value is not one of {@link #ALLOWED_INITIAL_STATES}.
      */
-    protected void handleListenerError(Throwable throwable) {
-        ExceptionUtils.restoreInterruptIfIsInterruptedException(throwable);
-        LOGGER.log(Level.SEVERE, throwable, () -> "Listener of " + getClass().getName() + " failed");
+    protected static StateHolder<State> validateInitialState(StateHolder<State> stateHolder) {
+        final State initialState = stateHolder.get();
+        if (!Arrays.asList(ALLOWED_INITIAL_STATES).contains(initialState)) {
+            throw new IllegalArgumentException("The initial state '" + initialState
+                    + "' is not supported: expected one of " + Arrays.toString(ALLOWED_INITIAL_STATES) + ".");
+        }
+        return stateHolder;
     }
 }

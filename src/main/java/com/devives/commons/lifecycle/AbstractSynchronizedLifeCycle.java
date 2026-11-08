@@ -16,12 +16,17 @@
  */
 package com.devives.commons.lifecycle;
 
+import com.devives.commons.lang.ExceptionUtils;
 import com.devives.commons.listener.ListenersBuilder;
 import com.devives.commons.publisher.Publisher;
 import com.devives.commons.publisher.Publishers;
 import com.devives.commons.state.State;
 import com.devives.commons.state.SynchronizedStateHolder;
 import com.devives.commons.state.SynchronizedStateHolderImpl;
+
+import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Base life cycle implementation that runs {@code start()} and {@code stop()} under the lock
@@ -32,8 +37,14 @@ import com.devives.commons.state.SynchronizedStateHolderImpl;
  * from a hook or listener either performs its own transition (in a state that allows it) or fails
  * with {@link com.devives.commons.state.InvalidStateException}, as in the unsynchronized variant.
  */
+@SuppressWarnings("serial")
 public abstract class AbstractSynchronizedLifeCycle extends LifeCycleBase {
-    private static final long serialVersionUID = 1L;
+
+    private final Publisher<Listener> publisher_ = Publishers.<Listener>builder()
+            .listeners(ListenersBuilder::setSynchronized)
+            .setIndependentDelivery()
+            .setErrorHandler(this::handleListenerError)
+            .build();
 
     /**
      * Creates a life cycle object in the {@link LifeCycleStates#STOPPED} state.
@@ -46,33 +57,52 @@ public abstract class AbstractSynchronizedLifeCycle extends LifeCycleBase {
      * Creates a life cycle object in the specified state, with a {@link SynchronizedStateHolderImpl}
      * and a publisher with synchronized listeners that delivers events to listeners independently.
      *
-     * @param initialState the initial state, one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
-     * @throws IllegalArgumentException the state is not one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
+     * @param initialState the initial state, one of {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
+     * @throws IllegalArgumentException the state is not one of {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
      */
     public AbstractSynchronizedLifeCycle(State initialState) {
-        this(new SynchronizedStateHolderImpl<>(initialState),
-                Publishers.<Listener>builder()
-                        .listeners(ListenersBuilder::setSynchronized)
-                        .setIndependentDelivery()
-                        .build());
+        this(new SynchronizedStateHolderImpl<>(initialState));
     }
 
     /**
-     * Creates a life cycle object.
+     * Creates a life cycle object with the internal publisher.
      *
      * @param stateHolder holder of the current state; its current value is used as the initial state,
-     *                    one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
-     * @param publisher   publisher used to notify registered {@link LifeCycle.Listener}s.
+     *                    one of {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
      * @throws IllegalArgumentException the current value of the holder is not one of
-     *                                  {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
+     *                                  {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
      */
-    public AbstractSynchronizedLifeCycle(SynchronizedStateHolder<State> stateHolder, Publisher<Listener> publisher) {
-        super(AbstractLifeCycle.validateInitialState(stateHolder), publisher);
+    public AbstractSynchronizedLifeCycle(SynchronizedStateHolder<State> stateHolder) {
+        super(stateHolder);
     }
 
     @Override
     protected SynchronizedStateHolder<State> getStateHolder() {
         return (SynchronizedStateHolder<State>) super.getStateHolder();
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @return the internal publisher with synchronized listeners.
+     */
+    @Override
+    protected Optional<Publisher<Listener>> getPublisher() {
+        return Optional.of(publisher_);
+    }
+
+    /**
+     * Handles an exception thrown by a {@link LifeCycle.Listener} or by the {@link Publisher} while notifying listeners.
+     * <p>
+     * By default restores the interrupt flag for {@link InterruptedException} and logs the error;
+     * the life cycle operation continues. An override may throw a {@link RuntimeException} to abort
+     * the operation and move the object to the {@link LifeCycleStates#FAILED} state.
+     *
+     * @param throwable the exception thrown during notification.
+     */
+    protected void handleListenerError(Throwable throwable) {
+        ExceptionUtils.restoreInterruptIfIsInterruptedException(throwable);
+        Logger.getLogger(getClass().getName()).log(Level.SEVERE, throwable, () -> "Listener of " + getClass().getName() + " failed");
     }
 
     @Override

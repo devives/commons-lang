@@ -16,13 +16,16 @@
  */
 package com.devives.commons.lifecycle;
 
+import com.devives.commons.lang.ExceptionUtils;
 import com.devives.commons.publisher.Publisher;
 import com.devives.commons.publisher.Publishers;
 import com.devives.commons.state.State;
 import com.devives.commons.state.StateHolder;
 import com.devives.commons.state.StateHolderImpl;
 
-import java.util.Arrays;
+import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Base life cycle implementation without synchronization.
@@ -37,16 +40,13 @@ import java.util.Arrays;
  * transition; an exception thrown by a listener goes to {@code handleListenerError(Throwable)} and by
  * default does not fail it.
  */
+@SuppressWarnings("serial")
 public abstract class AbstractLifeCycle extends LifeCycleBase {
-    private static final long serialVersionUID = 1L;
 
-    /**
-     * The allowed initial states.
-     */
-    static final State[] ALLOWED_INITIAL_STATES = {
-            LifeCycleStates.STARTED,
-            LifeCycleStates.STOPPED, LifeCycleStates.FAILED
-    };
+    private final Publisher<Listener> publisher_ = Publishers.<Listener>builder()
+            .setIndependentDelivery()
+            .setErrorHandler(this::handleListenerError)
+            .build();
 
     /**
      * Creates a life cycle object in the {@link LifeCycleStates#STOPPED} state.
@@ -59,46 +59,47 @@ public abstract class AbstractLifeCycle extends LifeCycleBase {
      * Creates a life cycle object in the specified state, with a {@link StateHolderImpl}
      * and a publisher that delivers events to listeners independently.
      *
-     * @param initialState the initial state, one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
-     * @throws IllegalArgumentException the state is not one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
+     * @param initialState the initial state, one of {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
+     * @throws IllegalArgumentException the state is not one of {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
      */
     public AbstractLifeCycle(State initialState) {
-        this(new StateHolderImpl<>(initialState),
-                Publishers.<Listener>builder()
-                        .setIndependentDelivery()
-                        .build());
+        this(new StateHolderImpl<>(initialState));
     }
 
     /**
-     * Creates a life cycle object.
+     * Creates a life cycle object with the internal publisher.
      *
      * @param stateHolder holder of the current state; its current value is used as the initial state,
-     *                    one of {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
-     * @param publisher   publisher used to notify registered {@link LifeCycle.Listener}s.
+     *                    one of {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
      * @throws IllegalArgumentException the current value of the holder is not one of
-     *                                  {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
+     *                                  {@link LifeCycleBase#ALLOWED_INITIAL_STATES}.
      */
-    public AbstractLifeCycle(StateHolder<State> stateHolder, Publisher<Listener> publisher) {
-        super(validateInitialState(stateHolder), publisher);
+    public AbstractLifeCycle(StateHolder<State> stateHolder) {
+        super(stateHolder);
     }
 
     /**
-     * Checks that the current value of {@code stateHolder} is one of
-     * {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES} and returns the holder unchanged, so that the
-     * check can be made in a {@code super(...)} call. Shared with {@link AbstractSynchronizedLifeCycle},
-     * whose constructors apply the same contract.
+     * {@inheritDoc}
      *
-     * @param stateHolder the holder to check.
-     * @return the same holder (non-null).
-     * @throws IllegalArgumentException the current value is not one of
-     *                                  {@link AbstractLifeCycle#ALLOWED_INITIAL_STATES}.
+     * @return the internal publisher that delivers events to listeners independently.
      */
-    static StateHolder<State> validateInitialState(StateHolder<State> stateHolder) {
-        final State initialState = stateHolder.get();
-        if (!Arrays.asList(ALLOWED_INITIAL_STATES).contains(initialState)) {
-            throw new IllegalArgumentException("The initial state '" + initialState
-                    + "' is not supported: expected one of " + Arrays.toString(ALLOWED_INITIAL_STATES) + ".");
-        }
-        return stateHolder;
+    @Override
+    protected Optional<Publisher<Listener>> getPublisher() {
+        return Optional.of(publisher_);
     }
+
+    /**
+     * Handles an exception thrown by a {@link LifeCycle.Listener} or by the {@link Publisher} while notifying listeners.
+     * <p>
+     * By default restores the interrupt flag for {@link InterruptedException} and logs the error;
+     * the life cycle operation continues. An override may throw a {@link RuntimeException} to abort
+     * the operation and move the object to the {@link LifeCycleStates#FAILED} state.
+     *
+     * @param throwable the exception thrown during notification.
+     */
+    protected void handleListenerError(Throwable throwable) {
+        ExceptionUtils.restoreInterruptIfIsInterruptedException(throwable);
+        Logger.getLogger(getClass().getName()).log(Level.SEVERE, throwable, () -> "Listener of " + getClass().getName() + " failed");
+    }
+
 }

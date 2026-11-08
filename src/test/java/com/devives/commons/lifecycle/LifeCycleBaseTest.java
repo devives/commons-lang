@@ -246,7 +246,7 @@ public class LifeCycleBaseTest {
         final State[] states = {LifeCycleStates.STARTED, LifeCycleStates.STOPPED, LifeCycleStates.FAILED};
         for (State state : states) {
             Assertions.assertDoesNotThrow(() -> new NoOpLifeCycle(state));
-            Assertions.assertDoesNotThrow(() -> new NoOpLifeCycleWithHolder(new StateHolderImpl<>(state)));
+            Assertions.assertDoesNotThrow(() -> new NoOpLifeCycleWithHolder(state));
         }
     }
 
@@ -260,7 +260,7 @@ public class LifeCycleBaseTest {
         for (State state : states) {
             Assertions.assertThrows(IllegalArgumentException.class, () -> new NoOpLifeCycle(state));
             Assertions.assertThrows(IllegalArgumentException.class,
-                    () -> new NoOpLifeCycleWithHolder(new StateHolderImpl<>(state)));
+                    () -> new NoOpLifeCycleWithHolder(state));
         }
     }
 
@@ -273,7 +273,7 @@ public class LifeCycleBaseTest {
     @Test
     public void constructor_foreignStateInHolder_throwsIllegalArgumentException() {
         Assertions.assertThrows(IllegalArgumentException.class,
-                () -> new NoOpLifeCycleWithHolder(new StateHolderImpl<>(StateFactory.named("CUSTOM"))));
+                () -> new NoOpLifeCycleWithHolder(StateFactory.named("CUSTOM")));
     }
 
     /**
@@ -314,8 +314,8 @@ public class LifeCycleBaseTest {
     }
 
     private static final class NoOpLifeCycleWithHolder extends AbstractLifeCycle {
-        NoOpLifeCycleWithHolder(StateHolder<State> stateHolder) {
-            super(stateHolder, Publishers.<LifeCycle.Listener>builder().build());
+        NoOpLifeCycleWithHolder(State initialState) {
+            super(initialState);
         }
 
         @Override
@@ -333,7 +333,7 @@ public class LifeCycleBaseTest {
         }
 
         NoOpSynchronizedLifeCycle(SynchronizedStateHolder<State> stateHolder) {
-            super(stateHolder, Publishers.<LifeCycle.Listener>builder().build());
+            super(stateHolder);
         }
 
         @Override

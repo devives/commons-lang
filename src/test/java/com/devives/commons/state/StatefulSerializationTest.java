@@ -29,28 +29,23 @@ import java.io.Serializable;
 import java.util.function.Function;
 
 /**
- * Красные тесты — доказательство finding из ревью {@code state} пакета: {@link Stateful}
- * объявлен {@link Serializable}, но тип поля {@code stateHolder_} — интерфейс
- * {@link StateHolder}, который {@code Serializable} не наследует и никаких требований
- * к сериализуемости реализаций не предъявляет.
+ * Сериализуемость иерархии {@code Stateful} → {@code CloseableBase} не должна зависеть
+ * от подставленной реализации {@link StateHolder}: контракт интерфейса допускает
+ * сторонние реализации, а {@link Serializable} входит в его наследование — значит
+ * round-trip обязан проходить и со штатным {@link StateHolderImpl}, и со сторонним
+ * хранителем.
  * <p>
- * Утверждаемое свойство: раз иерархия {@code Stateful} → {@code CloseableBase}
- * (closeable/lifecycle-объекты) обещает сериализуемость, она не должна зависеть от
- * того, какая реализация {@link StateHolder} подставлена, — контракт интерфейса явно
- * допускает сторонние реализации. Сегодня свойство нарушено: {@code writeObject}
- * бросает {@link NotSerializableException} на хранителе, и эти тесты падают.
- * <p>
- * Починка — включить {@code Serializable} в контракт {@link StateHolder} (либо сузить
- * тип поля {@code Stateful} до {@link StateHolderBase}): тесты станут зелёными сами.
- * Если же решено убрать {@code Serializable} из {@code Stateful} — тесты удаляются вместе
- * с обещанием сериализуемости.
+ * Тесты выросли из красных проверок ревью {@code state}-пакета: до включения
+ * {@code Serializable} в контракт {@link StateHolder} сериализация {@code Stateful}
+ * со сторонним хранителем падала с {@link NotSerializableException}. Включённый
+ * контракт сделал их зелёными — теперь это регрессионная страховка того контракта:
+ * его деградация снова покрасит эти тесты.
  */
 public class StatefulSerializationTest {
 
     /**
-     * Красный: сериализация {@link Stateful} со сторонней (не {@code Serializable})
-     * реализацией {@link StateHolder} обязана работать — сегодня падает на
-     * {@link NotSerializableException}.
+     * Сериализация {@link Stateful} со сторонней реализацией {@link StateHolder}
+     * проходит и восстанавливает состояние.
      */
     @Test
     public void stateful_mustSerializeWithAnyAdmissibleHolder() throws Exception {
@@ -59,8 +54,8 @@ public class StatefulSerializationTest {
     }
 
     /**
-     * Красный: то же для {@code CloseableBase}-наследника — ломается каждый
-     * closeable/lifecycle-объект, а не только прямой потомок {@link Stateful}.
+     * То же для {@code CloseableBase}-наследника: closeable/lifecycle-объекты
+     * сериализуются наравне с прямыми потомками {@link Stateful}.
      */
     @Test
     public void closeableBase_mustSerializeWithAnyAdmissibleHolder() throws Exception {
@@ -68,9 +63,8 @@ public class StatefulSerializationTest {
     }
 
     /**
-     * Контроль (зелёный): со штатным {@link StateHolderImpl} сериализация проходит —
-     * значит падают не «сериализация вообще», а именно отсутствие требования
-     * {@code Serializable} в контракте {@link StateHolder}.
+     * Со штатным {@link StateHolderImpl} сериализация проходит и восстанавливает
+     * состояние — базовый случай, на котором проверяется сам round-trip.
      */
     @Test
     public void stateful_withStandardHolder_serializesAndRestoresState() throws Exception {
@@ -91,7 +85,8 @@ public class StatefulSerializationTest {
 
     /**
      * Сторонняя реализация {@link StateHolder}: ровно та, которую допускает контракт
-     * интерфейса. {@code Serializable} не реализует — в этом весь тест.
+     * интерфейса. {@code Serializable} она получает по наследованию от интерфейса, а
+     * не явным объявлением — в этом смысл теста.
      */
     private static final class PlainHolder<T> implements StateHolder<T> {
         private static final long serialVersionUID = 1L;

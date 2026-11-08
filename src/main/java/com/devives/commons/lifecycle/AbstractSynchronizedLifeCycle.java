@@ -26,8 +26,11 @@ import com.devives.commons.state.SynchronizedStateHolderImpl;
 /**
  * Base life cycle implementation that runs {@code start()} and {@code stop()} under the lock
  * of its {@link SynchronizedStateHolder}.
- *
- * @see LifeCycleBase
+ * <p>
+ * The contract for subclasses is the same as in {@link AbstractLifeCycle}; the lock serializes
+ * concurrent transitions, and the monitor is reentrant, so a nested {@code start()}/{@code stop()}
+ * from a hook or listener either performs its own transition (in a state that allows it) or fails
+ * with {@link com.devives.commons.state.InvalidStateException}, as in the unsynchronized variant.
  */
 public abstract class AbstractSynchronizedLifeCycle extends LifeCycleBase {
     private static final long serialVersionUID = 1L;

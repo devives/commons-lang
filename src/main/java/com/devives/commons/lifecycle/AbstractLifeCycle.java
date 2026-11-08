@@ -24,8 +24,16 @@ import com.devives.commons.state.StateHolderImpl;
 
 /**
  * Base life cycle implementation without synchronization.
- *
- * @see LifeCycleBase
+ * <p>
+ * Contract for subclasses: {@code start()} is applicable only in the {@link LifeCycleStates#STOPPED} state
+ * (or {@link LifeCycleStates#FAILED} when restart after a failure is allowed), {@code stop()} only in the
+ * {@link LifeCycleStates#STARTED} state; in any other state the call throws
+ * {@link com.devives.commons.state.InvalidStateException} and changes nothing. On a failure of either
+ * operation the protected hook {@code onFailure(Ref)} is called before the state is set to
+ * {@link LifeCycleStates#FAILED} &mdash; resources acquired before the failure must be released there,
+ * because {@code stop()} is not applicable in the {@code FAILED} state. A hook failure fails the
+ * transition; an exception thrown by a listener goes to {@code handleListenerError(Throwable)} and by
+ * default does not fail it.
  */
 public abstract class AbstractLifeCycle extends LifeCycleBase {
     private static final long serialVersionUID = 1L;

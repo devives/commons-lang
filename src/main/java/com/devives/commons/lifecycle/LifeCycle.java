@@ -31,9 +31,6 @@ public interface LifeCycle {
      *
      * @throws Exception             if the component fails to start.
      * @throws InvalidStateException if the current state does not allow starting (unchecked).
-     * @see LifeCycleStates#isStarted()
-     * @see #stop()
-     * @see LifeCycleStates#isFailed()
      */
     void start() throws Exception;
 
@@ -47,9 +44,6 @@ public interface LifeCycle {
      *
      * @throws Exception             if the component fails to stop.
      * @throws InvalidStateException if the current state does not allow stopping (unchecked).
-     * @see LifeCycleStates#isStopped()
-     * @see #start()
-     * @see LifeCycleStates#isFailed()
      */
     void stop() throws Exception;
 

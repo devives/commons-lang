@@ -26,6 +26,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * The class contains helper methods for working with exception objects.
@@ -154,8 +155,9 @@ public final class ExceptionUtils {
     /**
      * Throws an exception if the collection of exceptions is not empty.
      * If there is one exception in the collection, it will be thrown.
-     * If there are several exceptions in the collection, an exception will be thrown that aggregates all the collected exceptions
-     * in the Throwable.getSuppressed() collection.<br>
+     * If there are several exceptions in the collection, the first collected exception will be thrown
+     * with the rest added to its Throwable.getSuppressed() collection (in iteration order; occurrences of the
+     * first exception itself are skipped to avoid self-suppression).<br>
      * Example usage: collection of exceptions thrown while processing a collection of some objects.
      * <pre>{@code
      * List<Exception> collector = new ArrayList<>();
@@ -173,14 +175,25 @@ public final class ExceptionUtils {
      * @param <E>        type of exceptions.
      */
     static public <E extends Throwable> void throwCollected(Collection<E> collection) /*throws E*/ {
-        throwCollected(collection, DEFAULT_AGGREGATE_EXCEPTION_MESSAGE);
+        if (!collection.isEmpty()) {
+            final Iterator<E> iterator = collection.iterator();
+            final E first = iterator.next();
+            while (iterator.hasNext()) {
+                final E next = iterator.next();
+                if (next != first) {
+                    first.addSuppressed(next);
+                }
+            }
+            throw ExceptionUtils.asUnchecked(first);
+        }
     }
 
     /**
      * Throws an exception if the collection of exceptions is not empty.
-     * If there is one exception in the collection, it will be thrown.
-     * If there are several exceptions in the collection, an exception will be thrown that aggregates all the collected exceptions
-     * in the Throwable.getSuppressed() collection.
+     * The thrown {@link AggregateException} carries {@code message} (a default message is used when it is null or empty)
+     * and contains all the collected exceptions in its Throwable.getSuppressed() collection (in iteration order).
+     * Unlike {@link #throwCollected(Collection)}, a collected exception is never thrown as the primary one:
+     * even a single collected exception is wrapped.<br>
      * Example usage: collection of exceptions thrown while processing a collection of some objects.
      * <pre>{@code
      * List<Exception> collector = new ArrayList<>();
@@ -195,19 +208,39 @@ public final class ExceptionUtils {
      * }</pre>
      *
      * @param collection Collection of exceptions
-     * @param message    Message of the aggregated message
+     * @param message    Message of the aggregate exception; a default message is used when it is null or empty.
      * @param <E>        type of exceptions.
      */
     static public <E extends Throwable> void throwCollected(Collection<E> collection, String message) /*throws E*/ {
-        switch (collection.size()) {
-            case 0:
-                break;
-            case 1:
-                throw ExceptionUtils.asUnchecked(collection.stream().findFirst().get());
-            default:
-                throw new AggregateException(
-                        StringUtils.getFirstNonEmpty(message, DEFAULT_AGGREGATE_EXCEPTION_MESSAGE),
-                        collection);
+        if (!collection.isEmpty()) {
+            throw new AggregateException(
+                    StringUtils.getFirstNonEmpty(message, DEFAULT_AGGREGATE_EXCEPTION_MESSAGE),
+                    collection);
+        }
+    }
+
+    /**
+     * Throws an exception created by {@code factory} if the collection of exceptions is not empty.
+     * The factory is invoked lazily (only when the collection is not empty); the exception it returns receives
+     * all the collected exceptions in its Throwable.getSuppressed() collection (in iteration order) and is thrown
+     * as is, checked exceptions included (see {@link #asUnchecked(Throwable)}).
+     * Unlike {@link #throwCollected(Collection)}, a collected exception is never thrown as the primary one:
+     * even a single collected exception is wrapped.<br>
+     * Note: {@code factory} is checked for non-nullness before the collection is inspected, so a null factory
+     * fails even for an empty collection. The exception returned by the factory must not be an element of
+     * {@code collection} — an exception cannot be added to itself as suppressed.
+     *
+     * @param collection Collection of exceptions
+     * @param factory    Supplier of the exception to throw; must not be {@code null} and must return a
+     *                   non-{@code null} exception.
+     * @param <E>        type of exceptions.
+     */
+    static public <E extends Throwable> void throwCollected(Collection<E> collection, Supplier<Throwable> factory) /*throws E*/ {
+        Objects.requireNonNull(factory, "The factory is required.");
+        if (!collection.isEmpty()) {
+            Throwable throwable = Objects.requireNonNull(factory.get(), "The factory must return an instance of Throwable.");
+            collection.forEach(throwable::addSuppressed);
+            throw ExceptionUtils.asUnchecked(throwable);
         }
     }
 
@@ -305,7 +338,8 @@ public final class ExceptionUtils {
     /**
      * The method processes exceptions thrown from each anonymous method in the <code>procs</code> collection, forming
      * a collection of exceptions. If one exception was thrown during the execution of anonymous methods, it will be thrown
-     * from the current method. If several exceptions were thrown, an aggregated exception will be thrown from the method.
+     * from the current method. If several exceptions were thrown, the first one will be thrown from the method
+     * with the rest added to its {@link Throwable#getSuppressed()} collection.
      *
      * @param procs array of anonymous methods.
      */

@@ -16,16 +16,18 @@
  */
 package com.devives.commons.lang;
 
-import com.devives.commons.lang.exception.AggregateException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 
 public class ExceptionUtilsTest {
 
@@ -92,20 +94,104 @@ public class ExceptionUtilsTest {
     }
 
     @Test
-    public void collectAndThrow_methodsDeclaringDifferentExceptionsThrow_throwsAggregateWithSuppressedInCallOrder() {
+    public void collectAndThrow_methodsDeclaringDifferentExceptionsThrow_throwsFirstWithRestSuppressedInCallOrder() {
         final Procs procs = new Procs();
 
-        final AggregateException actual = Assertions.assertThrows(AggregateException.class,
+        final IOException actual = Assertions.assertThrows(IOException.class,
                 () -> ExceptionUtils.collectAndThrow(
                         procs::throwIOException,
                         procs::throwIllegalStateException,
                         procs::throwCustomCheckedException));
 
+        Assertions.assertSame(procs.ioException, actual);
         final Throwable[] suppressed = actual.getSuppressed();
-        Assertions.assertEquals(3, suppressed.length);
-        Assertions.assertSame(procs.ioException, suppressed[0]);
-        Assertions.assertSame(procs.illegalStateException, suppressed[1]);
-        Assertions.assertSame(procs.customCheckedException, suppressed[2]);
+        Assertions.assertEquals(2, suppressed.length);
+        Assertions.assertSame(procs.illegalStateException, suppressed[0]);
+        Assertions.assertSame(procs.customCheckedException, suppressed[1]);
+    }
+
+    @Test
+    public void throwCollected_emptyCollection_doesNotThrow() {
+        Assertions.assertDoesNotThrow(() -> ExceptionUtils.throwCollected(Collections.<Throwable>emptyList()));
+    }
+
+    @Test
+    public void throwCollected_singleException_rethrowsItAsIs() {
+        final IOException expected = new IOException("io");
+
+        final IOException actual = Assertions.assertThrows(IOException.class,
+                () -> ExceptionUtils.throwCollected(Collections.singletonList(expected)));
+
+        Assertions.assertSame(expected, actual);
+    }
+
+    @Test
+    public void throwCollected_multipleExceptions_throwsFirstWithRestSuppressedInOrder() {
+        final IOException first = new IOException("first");
+        final IllegalStateException second = new IllegalStateException("second");
+        final TimeoutException third = new TimeoutException("third");
+
+        final IOException actual = Assertions.assertThrows(IOException.class,
+                () -> ExceptionUtils.throwCollected(Arrays.asList(first, second, third)));
+
+        Assertions.assertSame(first, actual);
+        final Throwable[] suppressed = actual.getSuppressed();
+        Assertions.assertEquals(2, suppressed.length);
+        Assertions.assertSame(second, suppressed[0]);
+        Assertions.assertSame(third, suppressed[1]);
+    }
+
+    @Test
+    public void throwCollected_firstExceptionRepeated_skipsSelfSuppression() {
+        final IllegalStateException first = new IllegalStateException("first");
+        final IOException second = new IOException("second");
+
+        final IllegalStateException actual = Assertions.assertThrows(IllegalStateException.class,
+                () -> ExceptionUtils.throwCollected(Arrays.asList(first, second, first)));
+
+        Assertions.assertSame(first, actual);
+        final Throwable[] suppressed = actual.getSuppressed();
+        Assertions.assertEquals(1, suppressed.length);
+        Assertions.assertSame(second, suppressed[0]);
+    }
+
+    @Test
+    public void throwCollectedWithSupplier_emptyCollection_doesNotThrowAndDoesNotInvokeFactory() {
+        final boolean[] factoryCalled = {false};
+
+        Assertions.assertDoesNotThrow(() -> ExceptionUtils.throwCollected(
+                Collections.<Throwable>emptyList(),
+                () -> {
+                    factoryCalled[0] = true;
+                    return new IllegalStateException("must not be created");
+                }));
+
+        Assertions.assertFalse(factoryCalled[0]);
+    }
+
+    @Test
+    public void throwCollectedWithSupplier_nullFactory_throwsNullPointerExceptionEvenForEmptyCollection() {
+        final NullPointerException actual = Assertions.assertThrows(NullPointerException.class,
+                () -> ExceptionUtils.throwCollected(Collections.<Throwable>emptyList(), (Supplier<Throwable>) null));
+
+        Assertions.assertEquals("The factory is required.", actual.getMessage());
+    }
+
+    @Test
+    public void throwCollectedWithSupplier_nonEmptyCollection_throwsFactoryExceptionWithCollectedSuppressedInOrder() {
+        final IOException first = new IOException("first");
+        final IllegalStateException second = new IllegalStateException("second");
+        final TimeoutException primary = new TimeoutException("primary");
+
+        // checked exception as primary throws undeclared via asUnchecked
+        final TimeoutException actual = Assertions.assertThrows(TimeoutException.class,
+                () -> ExceptionUtils.throwCollected(Arrays.asList(first, second), () -> primary));
+
+        Assertions.assertSame(primary, actual);
+        final Throwable[] suppressed = actual.getSuppressed();
+        Assertions.assertEquals(2, suppressed.length);
+        Assertions.assertSame(first, suppressed[0]);
+        Assertions.assertSame(second, suppressed[1]);
     }
 
     @Test

@@ -16,7 +16,6 @@
  */
 package com.devives.commons.listener;
 
-import com.devives.commons.lang.exception.AggregateException;
 import com.devives.commons.publisher.Publisher;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -93,7 +92,7 @@ public class PublisherTest {
         TestListenerImpl listener2 = new FailureTestListenerImpl();
         publisher.getListeners().add(new FailureTestListenerImpl());
         publisher.getListeners().add(listener2);
-        Assertions.assertThrows(AggregateException.class, () -> publisher.publish(listener -> listener.someHandler1("1")));
+        Assertions.assertThrows(RuntimeException.class, () -> publisher.publish(listener -> listener.someHandler1("1")));
         Assertions.assertTrue(listener2.isFired1());
     }
 
@@ -113,7 +112,7 @@ public class PublisherTest {
         TestListenerImpl listener2 = new FailureTestListenerImpl();
         publisher.getListeners().add(new FailureTestListenerImpl());
         publisher.getListeners().add(listener2);
-        Assertions.assertThrows(AggregateException.class, () -> publisher.publish(listener -> listener.someHandler1("1")));
+        Assertions.assertThrows(RuntimeException.class, () -> publisher.publish(listener -> listener.someHandler1("1")));
         Assertions.assertTrue(listener2.isFired1());
     }
 

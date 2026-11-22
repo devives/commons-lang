@@ -16,7 +16,6 @@
  */
 package com.devives.commons.event;
 
-import com.devives.commons.lang.exception.AggregateException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -64,7 +63,7 @@ public class EventSourcesTest {
         EventListenerImpl listener2 = new FailureEventListenerImpl();
         eventSource.getListeners().add(new FailureEventListenerImpl());
         eventSource.getListeners().add(listener2);
-        Assertions.assertThrows(AggregateException.class, () -> eventSource.send(new BaseEvent(this)));
+        Assertions.assertThrows(RuntimeException.class, () -> eventSource.send(new BaseEvent(this)));
         Assertions.assertTrue(listener2.isFired());
     }
 
@@ -84,7 +83,7 @@ public class EventSourcesTest {
         EventListenerImpl listener2 = new FailureEventListenerImpl();
         eventSource.getListeners().add(new FailureEventListenerImpl());
         eventSource.getListeners().add(listener2);
-        Assertions.assertThrows(AggregateException.class, () -> eventSource.send(new BaseEvent(this)));
+        Assertions.assertThrows(RuntimeException.class, () -> eventSource.send(new BaseEvent(this)));
         Assertions.assertTrue(listener2.isFired());
     }
 

@@ -17,7 +17,6 @@
 package com.devives.commons.publisher;
 
 import com.devives.commons.lang.ExceptionUtils;
-import com.devives.commons.lang.exception.AggregateException;
 import com.devives.commons.listener.Listeners;
 
 import java.util.ArrayList;
@@ -47,7 +46,8 @@ public final class IndependentDistributor<I> extends AbstractDistributor<I> {
     }
 
     /**
-     * Delivers events to all valid listeners, collecting any exceptions into an {@link AggregateException}.
+     * Delivers events to all valid listeners; if several listeners throw, the first collected exception
+     * is rethrown with the rest added to its {@link Throwable#getSuppressed()} collection.
      *
      * @param consumer the operation to apply to each listener (non-null)
      * @param listeners the listener mutable collection (non-null)

@@ -179,12 +179,26 @@ public final class ExceptionUtils {
             final Iterator<E> iterator = collection.iterator();
             final E first = iterator.next();
             while (iterator.hasNext()) {
-                final E next = iterator.next();
-                if (next != first) {
-                    first.addSuppressed(next);
-                }
+                addSuppressedUnlessSelf(first, iterator.next());
             }
             throw ExceptionUtils.asUnchecked(first);
+        }
+    }
+
+    /**
+     * Adds {@code secondary} to the {@link Throwable#getSuppressed()} collection of {@code primary},
+     * skipping the attach when both refer to the same exception instance: a throwable cannot suppress
+     * itself and {@link Throwable#addSuppressed(Throwable)} throws
+     * {@link IllegalArgumentException}('Self-suppression not permitted') on identity. Use it wherever
+     * an instance that may be shared with the receiver (for example, the cause of a wrapper exception)
+     * is attached as suppressed.
+     *
+     * @param primary   the exception that receives the suppressed one.
+     * @param secondary the exception to attach; the call is a no-op when it is the same instance.
+     */
+    static public void addSuppressedUnlessSelf(Throwable primary, Throwable secondary) {
+        if (primary != secondary) {
+            primary.addSuppressed(secondary);
         }
     }
 

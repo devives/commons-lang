@@ -40,7 +40,8 @@ public class SynchronizedStateHolderImplTest extends StateHolderContractTest {
 
     /**
      * Закрепляет неблокирующий контракт чтения: поток внутри {@code performAtomicWork} удерживает мьютекс
-     * holder'а, и ни одно чтение не должно его ждать.
+     * holder'а, и ни одно чтение (включая все перегрузки {@code validate}) не должно его ждать.
+     * Каждая перегрузка вызывается с совпадающим ожидаемым состоянием, чтобы она вернулась без исключения.
      */
     @Test
     public void get_isExpected_validate_areNotBlockedByPerformAtomicWork() throws Exception {
@@ -63,6 +64,14 @@ public class SynchronizedStateHolderImplTest extends StateHolderContractTest {
             Assertions.assertTrue(awaitRead("isExpected(String...)", executor, () -> holder.isExpected("A")));
             awaitRead("validate(String...)", executor, () -> {
                 holder.validate("A");
+                return null;
+            });
+            awaitRead("validate(String, Function)", executor, () -> {
+                holder.validate("A", actual -> new InvalidStateException("unexpected state: " + actual));
+                return null;
+            });
+            awaitRead("validate(String[], Function)", executor, () -> {
+                holder.validate(new String[]{"A"}, actual -> new InvalidStateException("unexpected state: " + actual));
                 return null;
             });
         } finally {

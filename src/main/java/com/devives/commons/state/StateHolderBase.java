@@ -41,7 +41,7 @@ import java.util.stream.Stream;
  *
  * @param <STATE> тип экземпляров состояний.
  */
-public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Serializable {
+public abstract class StateHolderBase<STATE> implements Serializable {
     private static final long serialVersionUID = 1L;
 
     /**
@@ -87,9 +87,8 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @return {@code true}, если состояние изменено, иначе {@code false}.
      * @throws NullPointerException если {@code value} равен {@code null}.
      */
-    @Override
-    public boolean trySet(STATE expected, STATE value) {
-        final boolean result = isExpected(expected);
+    protected boolean trySet(STATE expected, STATE value) {
+        final boolean result = isActualEqualToExpected(internalGet(), expected);
         if (result) {
             this.internalSet(value);
         }
@@ -108,9 +107,8 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @throws NullPointerException     если {@code value} равен {@code null}.
      * @throws IllegalArgumentException если {@code expected} — пустой массив.
      */
-    @Override
-    public boolean trySet(STATE[] expected, STATE value) {
-        final boolean result = isExpected(expected);
+    protected boolean trySet(STATE[] expected, STATE value) {
+        final boolean result = isActualEqualToExpected(internalGet(), expected);
         if (result) {
             this.internalSet(value);
         }
@@ -123,7 +121,7 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @param value новое состояние.
      * @throws NullPointerException если {@code value} равен {@code null}.
      */
-    public void set(STATE value) {
+    protected void set(STATE value) {
         this.internalSet(value);
     }
 
@@ -138,9 +136,8 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @throws NullPointerException     если {@code expected} равен {@code null} либо содержит {@code null}.
      * @throws IllegalArgumentException если {@code expected} — пустой массив.
      */
-    @SafeVarargs
-    @Override
-    public final boolean isExpected(STATE... expected) {
+    @SuppressWarnings("unchecked")
+    protected boolean isExpected(STATE... expected) {
         return isActualEqualToExpected(this.internalGet(), expected);
     }
 
@@ -177,9 +174,8 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @throws InvalidStateException    если текущее состояние не эквивалентно ни одному из {@code expected}.
      * @throws IllegalArgumentException если {@code expected} — пустой массив.
      */
-    @SafeVarargs
-    @Override
-    public final void validate(STATE... expected) {
+    @SuppressWarnings("unchecked")
+    protected void validate(STATE... expected) {
         STATE actual = internalGet();
         boolean success = isActualEqualToExpected(actual, expected);
         if (!success) {
@@ -200,8 +196,7 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @throws E                    если текущее состояние не эквивалентно {@code expected}.
      * @throws NullPointerException если {@code expected} равен {@code null}.
      */
-    @Override
-    public <E extends InvalidStateException> void validate(STATE expected, Function<STATE, E> exceptionSupplier) throws E {
+    protected <E extends InvalidStateException> void validate(STATE expected, Function<STATE, E> exceptionSupplier) throws E {
         STATE actual = internalGet();
         boolean success = StateHolderBase.isActualEqualToExpected(actual, expected);
         if (!success) {
@@ -221,8 +216,7 @@ public abstract class StateHolderBase<STATE> implements StateHolder<STATE>, Seri
      * @throws E                        если текущее состояние не эквивалентно ни одному из {@code expected}.
      * @throws IllegalArgumentException если {@code expected} — пустой массив.
      */
-    @Override
-    public <E extends InvalidStateException> void validate(STATE[] expected, Function<STATE, E> exceptionSupplier) throws E {
+    protected <E extends InvalidStateException> void validate(STATE[] expected, Function<STATE, E> exceptionSupplier) throws E {
         STATE actual = internalGet();
         boolean success = StateHolderBase.isActualEqualToExpected(actual, expected);
         if (!success) {

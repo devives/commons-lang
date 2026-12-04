@@ -18,13 +18,14 @@ package com.devives.commons.state;
 
 import java.io.Serializable;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Однопоточная реализация хранителя состояний объекта.
  *
  * @param <STATE> Тип экземпляров состояний.
  */
-public final class StateHolderImpl<STATE> extends StateHolderBase<STATE> implements Serializable {
+public final class StateHolderImpl<STATE> extends StateHolderBase<STATE> implements StateHolder<STATE>, Serializable {
     private static final long serialVersionUID = 1L;
     /**
      * Текущее состояние.
@@ -41,12 +42,48 @@ public final class StateHolderImpl<STATE> extends StateHolderBase<STATE> impleme
         state_ = Objects.requireNonNull(initialState, "initialState");
     }
 
-    protected final STATE internalGet() {
+    protected STATE internalGet() {
         return state_;
     }
 
-    protected final void internalSet(STATE state) {
+    protected void internalSet(STATE state) {
         state_ = Objects.requireNonNull(state, "state");
     }
 
+    @SafeVarargs
+    @Override
+    public final boolean isExpected(STATE... expected) {
+        return super.isExpected(expected);
+    }
+
+    @Override
+    public boolean trySet(STATE expected, STATE value) {
+        return super.trySet(expected, value);
+    }
+
+    @Override
+    public boolean trySet(STATE[] expected, STATE value) {
+        return super.trySet(expected, value);
+    }
+
+    @Override
+    public void set(STATE value) {
+        super.set(value);
+    }
+
+    @SafeVarargs
+    @Override
+    public final void validate(STATE... expected) {
+        super.validate(expected);
+    }
+
+    @Override
+    public <E extends InvalidStateException> void validate(STATE expected, Function<STATE, E> exceptionSupplier) throws E {
+        super.validate(expected, exceptionSupplier);
+    }
+
+    @Override
+    public <E extends InvalidStateException> void validate(STATE[] expected, Function<STATE, E> exceptionSupplier) throws E {
+        super.validate(expected, exceptionSupplier);
+    }
 }

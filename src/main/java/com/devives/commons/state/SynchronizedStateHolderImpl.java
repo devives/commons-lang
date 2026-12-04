@@ -22,6 +22,7 @@ import com.devives.commons.lang.function.FailableFunction;
 import com.devives.commons.lang.function.FailableProcedure;
 
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Потокобезопасная реализация хранителя состояний объекта.
@@ -56,7 +57,7 @@ public final class SynchronizedStateHolderImpl<STATE> extends StateHolderBase<ST
      * concurrent write or by {@code performAtomicWork} in another thread.
      */
     @Override
-    protected final STATE internalGet() {
+    protected STATE internalGet() {
         return state_;
     }
 
@@ -68,7 +69,7 @@ public final class SynchronizedStateHolderImpl<STATE> extends StateHolderBase<ST
      * {@code performAtomicWork}.
      */
     @Override
-    protected final void internalSet(STATE state) {
+    protected void internalSet(STATE state) {
         state_ = Objects.requireNonNull(state, "state");
     }
 
@@ -105,6 +106,40 @@ public final class SynchronizedStateHolderImpl<STATE> extends StateHolderBase<ST
     @Override
     public boolean trySet(STATE[] expected, STATE value) {
         return performAtomicWork(() -> super.trySet(expected, value));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    @SafeVarargs
+    public final boolean isExpected(STATE... expected) {
+        return super.isExpected(expected);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public <E extends InvalidStateException> void validate(STATE expected, Function<STATE, E> exceptionSupplier) throws E {
+        super.validate(expected, exceptionSupplier);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public <E extends InvalidStateException> void validate(STATE[] expected, Function<STATE, E> exceptionSupplier) throws E {
+        super.validate(expected, exceptionSupplier);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @SafeVarargs
+    @Override
+    public final void validate(STATE... expected) {
+        super.validate(expected);
     }
 
     /**

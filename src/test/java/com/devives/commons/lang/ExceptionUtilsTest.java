@@ -156,6 +156,26 @@ public class ExceptionUtilsTest {
     }
 
     @Test
+    public void addSuppressedUnlessSelf_differentInstances_attachesSecondary() {
+        final IllegalStateException primary = new IllegalStateException("primary");
+        final IllegalStateException secondary = new IllegalStateException("secondary");
+
+        ExceptionUtils.addSuppressedUnlessSelf(primary, secondary);
+
+        Assertions.assertArrayEquals(new Throwable[]{secondary}, primary.getSuppressed());
+    }
+
+    @Test
+    public void addSuppressedUnlessSelf_sameInstance_skipsWithoutIllegalArgumentException() {
+        final IllegalStateException same = new IllegalStateException("same");
+
+        ExceptionUtils.addSuppressedUnlessSelf(same, same);
+
+        Assertions.assertEquals(0, same.getSuppressed().length);
+        Assertions.assertThrows(IllegalArgumentException.class, () -> same.addSuppressed(same));
+    }
+
+    @Test
     public void throwCollectedWithSupplier_emptyCollection_doesNotThrowAndDoesNotInvokeFactory() {
         final boolean[] factoryCalled = {false};
 

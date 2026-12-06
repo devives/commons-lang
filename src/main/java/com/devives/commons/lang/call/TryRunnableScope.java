@@ -106,6 +106,11 @@ final class TryRunnableScope extends TryScope implements TryRunnable, TryRunnabl
      * <p>
      * Exceptions are chained with {@link Throwable#addSuppressed(Throwable)} as follows:
      * <ul>
+     *   <li>a {@link VirtualMachineError} from {@link #onTry} cannot be superseded by {@link #onCatch}:
+     *   if the handler throws, the VME stays primary and the handler's exception is attached to it as
+     *   suppressed (unlike the ordinary merge rule). A handler that returns normally swallows the VME
+     *   as it would any other exception, matching a plain {@code catch} block; all other {@link Error}
+     *   subclasses follow the ordinary chaining rules;
      *   <li>an exception from {@link #onCatch} becomes primary. The exception from {@link #onTry} is added to its
      *   suppressed exceptions unless the two are already linked through the cause or suppressed chains
      *   (rethrow, wrapping as a cause, unwrapping);
@@ -121,12 +126,18 @@ final class TryRunnableScope extends TryScope implements TryRunnable, TryRunnabl
             onTry.run();
         } catch (Throwable tryEx) {
             if (onCatch != null) {
+                final boolean vmError = tryEx instanceof VirtualMachineError;
+                // A VME cannot be superseded by the handler: if the handler throws, the VME stays
+                // primary and the handler's exception is attached to it. Returning normally swallows
+                // the VME like any other exception — plain catch semantics.
                 try {
                     onCatch.accept(tryEx);
                 } catch (Throwable catchEx) {
-                    unhandledThrowable = catchEx;
-                    if (notLinked(catchEx, tryEx)) {
-                        catchEx.addSuppressed(tryEx);
+                    final Throwable primary = vmError ? tryEx : catchEx;
+                    final Throwable secondary = vmError ? catchEx : tryEx;
+                    unhandledThrowable = primary;
+                    if (notLinked(primary, secondary)) {
+                        primary.addSuppressed(secondary);
                     }
                 }
             } else {

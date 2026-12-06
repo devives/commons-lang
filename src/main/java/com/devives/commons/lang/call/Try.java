@@ -34,6 +34,12 @@ import com.devives.commons.lang.function.FailableRunnable;
  * try-with-resources rules for {@code finally}:
  * <ul>
  *     <li>an exception thrown from {@code try} propagates unless a {@code catch} block is defined;
+ *     <li>a {@link VirtualMachineError} thrown from {@code try} flows through the {@code catch} block
+ *     like any other exception — a handler that returns normally swallows it, exactly as a plain
+ *     {@code catch} would — but it cannot be superseded by the handler: if the {@code catch} block
+ *     throws, the VME stays primary and the handler's exception is attached to it as suppressed.
+ *     All other {@link Error} subclasses (linkage errors, third-party diagnostics) follow the ordinary
+ *     chaining rules;
  *     <li>an exception thrown from {@code catch} replaces the original one. If it is not already linked with the
  *     original exception through the cause or suppressed chains, the original exception is added to its
  *     {@link Throwable#getSuppressed() suppressed} exceptions, so it is not lost when the handler fails unexpectedly;

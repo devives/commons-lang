@@ -112,6 +112,11 @@ final class TryCallableScope<R> extends TryScope implements TryCallable<R>, TryC
      * <p>
      * Exceptions are chained with {@link Throwable#addSuppressed(Throwable)} as follows:
      * <ul>
+     *   <li>a {@link VirtualMachineError} from {@link #onTry} cannot be superseded by {@link #onCatch}:
+     *   if the handler throws, the VME stays primary and the handler's exception is attached to it as
+     *   suppressed (unlike the ordinary merge rule). A handler that returns normally makes its own
+     *   result the outcome and swallows the VME as a plain {@code catch} block would; all other
+     *   {@link Error} subclasses follow the ordinary chaining rules;
      *   <li>an exception from {@link #onCatch} becomes primary. The exception from {@link #onTry} is added to its
      *   suppressed exceptions unless the two are already linked through the cause or suppressed chains
      *   (rethrow, wrapping as a cause, unwrapping);
@@ -128,12 +133,18 @@ final class TryCallableScope<R> extends TryScope implements TryCallable<R>, TryC
             result = onTry.call();
         } catch (Throwable tryEx) {
             if (onCatch != null) {
+                final boolean vmError = tryEx instanceof VirtualMachineError;
+                // A VME cannot be superseded by the handler: if the handler throws, the VME stays
+                // primary and the handler's exception is attached to it. Returning normally makes the
+                // handler's result the outcome — plain catch semantics, VME included.
                 try {
                     result = onCatch.apply(tryEx);
                 } catch (Throwable catchEx) {
-                    unhandledThrowable = catchEx;
-                    if (notLinked(catchEx, tryEx)) {
-                        catchEx.addSuppressed(tryEx);
+                    final Throwable primary = vmError ? tryEx : catchEx;
+                    final Throwable secondary = vmError ? catchEx : tryEx;
+                    unhandledThrowable = primary;
+                    if (notLinked(primary, secondary)) {
+                        primary.addSuppressed(secondary);
                     }
                 }
             } else {

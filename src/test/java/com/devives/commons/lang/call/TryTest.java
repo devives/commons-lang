@@ -423,6 +423,160 @@ public class TryTest {
         }).run();
     }
 
+    /**
+     * Эквивалентность обычному `try { } catch (Throwable) { }`: обработчик, вернувшийся нормально,
+     * проглатывает исключение — VME тоже. Скоуп запрещает лишь перекрытие VME.
+     */
+    @Test
+    public void runnable_VmErrorFromTry_HandlerReturningSwallows() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+
+        Try.runnable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            catchCalled[0] = true;
+            /* Do nothing — plain catch semantics: the VME is swallowed */
+        }).run();
+
+        Assertions.assertTrue(catchCalled[0]);
+    }
+
+    /**
+     * Обработчик не может перекрыть VME: его собственное исключение присоединяется к VME как
+     * suppressed, а не становится primary (единственное отступление от обычного правила merge).
+     */
+    @Test
+    public void runnable_VmErrorFromTry_HandlerCannotDemote() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final IllegalStateException handlerError = new IllegalStateException("handled");
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            throw handlerError;
+        }).run());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertArrayEquals(new Throwable[]{handlerError}, thrown.getSuppressed());
+    }
+
+    /**
+     * finally выполняется при VME и когда обработчик ретраит его наверх (как cleanup-хендлеры
+     * commons-manager с явным `throw th`).
+     */
+    @Test
+    public void runnable_VmError_FinallyStillRuns() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] finallyRan = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            /* cleanup-only handler, then rethrow */
+            throw th;
+        }).doFinally(() -> {
+            finallyRan[0] = true;
+        }).run());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertTrue(finallyRan[0]);
+    }
+
+    /**
+     * finally выполняется и когда обработчик проглатывает VME: возврат наружу из onCatch завершает
+     * скоуп штатно, исключение из try не возобновляется.
+     */
+    @Test
+    public void runnable_VmError_SwallowedByHandler_FinallyStillRuns() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] finallyRan = {false};
+
+        Try.runnable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            /* Do nothing — swallowed */
+        }).doFinally(() -> {
+            finallyRan[0] = true;
+        }).run();
+
+        Assertions.assertTrue(finallyRan[0]);
+    }
+
+    /**
+     * Регрессионная защита легаси-библиотек (например, JDBC-драйверов, бросающих Error при своих
+     * ошибках): не-VME Error по-прежнему приходит в onCatch и понижается его результатом.
+     */
+    @Test
+    public void runnable_OtherError_StillPassesToCatchHandler() {
+        final NoSuchMethodError libError = new NoSuchMethodError("lib");
+        final boolean[] catchCalled = {false};
+
+        final IllegalStateException thrown = Assertions.assertThrows(IllegalStateException.class, () -> Try.runnable(() -> {
+            throw libError;
+        }).onCatch((th) -> {
+            catchCalled[0] = true;
+            throw new IllegalStateException("handled", th);
+        }).run());
+
+        Assertions.assertTrue(catchCalled[0]);
+        Assertions.assertSame(libError, thrown.getCause());
+    }
+
+    @Test
+    public void runnable_FinallyError_AttachedToVmErrorPrimary() {
+        final OutOfMemoryError primary = new OutOfMemoryError("primary");
+        final OutOfMemoryError secondary = new OutOfMemoryError("secondary");
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw primary;
+        }).doFinally(() -> {
+            throw secondary;
+        }).run());
+
+        Assertions.assertSame(primary, thrown);
+        Assertions.assertArrayEquals(new Throwable[]{secondary}, thrown.getSuppressed());
+    }
+
+    /**
+     * Зеркало runnable-контракта для callable: обработчик, вернувший результат, проглатывает VME —
+     * этот результат и есть итог скоупа.
+     */
+    @Test
+    public void callable_VmErrorFromTry_HandlerReturningSwallows() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+
+        final String result = Try.<String>callable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            catchCalled[0] = true;
+            return "handled";
+        }).call();
+
+        Assertions.assertEquals("handled", result);
+        Assertions.assertTrue(catchCalled[0]);
+    }
+
+    /**
+     * Перекрытие VME исключением из обработчика запрещено и в callable: VME primary, исключение
+     * хендлера — suppressed.
+     */
+    @Test
+    public void callable_VmErrorFromTry_HandlerCannotDemote() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final IllegalStateException handlerError = new IllegalStateException("handled");
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.callable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            throw handlerError;
+        }).call());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertArrayEquals(new Throwable[]{handlerError}, thrown.getSuppressed());
+    }
+
     @Test
     public void runnable_Catch_ThrownThreeNestedExceptions() throws Exception {
         Exception exception = null;

@@ -16,6 +16,8 @@
  */
 package com.devives.commons.lifecycle;
 
+import com.devives.commons.lang.function.FailableFunction;
+import com.devives.commons.lang.function.FailableProcedure;
 import com.devives.commons.lang.ref.Ref;
 import com.devives.commons.publisher.Publishers;
 import com.devives.commons.state.InvalidStateException;
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.function.Function;
 
 public class LifeCycleBaseTest {
 
@@ -184,6 +187,225 @@ public class LifeCycleBaseTest {
         Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
 
         Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    /**
+     * Переопределённый {@code onStartRejected} делает повторный {@code start()} идемпотентным noop:
+     * хук получает {@code STARTED} и набор допустимых состояний, {@code onStart()} не повторяется,
+     * слушатели о повторе не уведомляются, состояние не меняется.
+     */
+    @Test
+    public void start_whenAlreadyStartedAndHookOverridden_returnsWithoutRestart() throws Exception {
+        final RejectIgnoringLifeCycle lifeCycle = new RejectIgnoringLifeCycle();
+        final int[] listenerEvents = {0};
+        lifeCycle.addListener(new LifeCycle.Listener() {
+            @Override
+            public void onStarting(LifeCycle object) {
+                listenerEvents[0]++;
+            }
+
+            @Override
+            public void onStarted(LifeCycle object) {
+                listenerEvents[0]++;
+            }
+        });
+        lifeCycle.start();
+
+        lifeCycle.start();
+
+        Assertions.assertEquals(LifeCycleStates.STARTED, lifeCycle.failingStateInStartRejected_);
+        Assertions.assertTrue(Arrays.asList(lifeCycle.expectedInStartRejected_).contains(LifeCycleStates.STOPPED)
+                        && Arrays.asList(lifeCycle.expectedInStartRejected_).contains(LifeCycleStates.FAILED),
+                () -> Arrays.toString(lifeCycle.expectedInStartRejected_));
+        Assertions.assertEquals(1, lifeCycle.startCount_);
+        Assertions.assertEquals(2, listenerEvents[0]);
+        Assertions.assertTrue(lifeCycle.isStarted());
+    }
+
+    /**
+     * Симметрично: переопределённый {@code onStopRejected} делает повторный {@code stop()}
+     * идемпотентным noop с состоянием {@code STOPPED} в аргументе.
+     */
+    @Test
+    public void stop_whenAlreadyStoppedAndHookOverridden_returnsWithoutStop() throws Exception {
+        final RejectIgnoringLifeCycle lifeCycle = new RejectIgnoringLifeCycle();
+        lifeCycle.start();
+        lifeCycle.stop();
+
+        lifeCycle.stop();
+
+        Assertions.assertEquals(LifeCycleStates.STOPPED, lifeCycle.failingStateInStopRejected_);
+        Assertions.assertEquals(1, lifeCycle.stopCount_);
+        Assertions.assertTrue(lifeCycle.isStopped());
+    }
+
+    /**
+     * Исключение из {@code onStartRejected} распространяется из {@code start()} как есть:
+     * без перехода в {@code FAILED} и без вызова {@code onFailure} — отклонённый вызов
+     * не начинал переход.
+     */
+    @Test
+    public void start_whenHookThrowsCustom_propagatesWithoutStateChange() throws Exception {
+        final IllegalStateException custom = new IllegalStateException("custom");
+        final AlwaysRejectingLifeCycle lifeCycle = new AlwaysRejectingLifeCycle(custom);
+        lifeCycle.start();
+
+        final IllegalStateException actual = Assertions.assertThrows(IllegalStateException.class, lifeCycle::start);
+
+        Assertions.assertSame(custom, actual);
+        Assertions.assertEquals(1, lifeCycle.startCount_);
+        Assertions.assertEquals(0, lifeCycle.failureHandlingCount_);
+        Assertions.assertTrue(lifeCycle.isStarted());
+    }
+
+    /**
+     * Контр-тест к {@link #stop_reentrantFromOnStop_failsWithInvalidStateException()}: с no-op
+     * {@code onStopRejected} реентраный {@code stop()} из {@code onStart()} молча игнорируется
+     * (хук получает {@code STARTING}), идущий переход завершается и объект остаётся {@code STARTED}.
+     */
+    @Test
+    public void stop_reentrantFromOnStart_whenHookOverridden_startCompletes() throws Exception {
+        final SelfStoppingOnStartIgnoreLifeCycle lifeCycle = new SelfStoppingOnStartIgnoreLifeCycle();
+
+        lifeCycle.start();
+
+        Assertions.assertEquals(LifeCycleStates.STARTING, lifeCycle.failingStateInStopRejected_);
+        Assertions.assertEquals(1, lifeCycle.startCount_);
+        Assertions.assertEquals(0, lifeCycle.stopCount_);
+        Assertions.assertTrue(lifeCycle.isStarted());
+    }
+
+    /**
+     * Хук {@code onStopRejected} в синхронизированном варианте выполняется под локом держателя:
+     * повторный {@code stop()} с no-op хуком возвращается молча ({@code onStop()} не повторяется),
+     * и в момент вызова хука текущий поток внутри {@code performAtomicWork}, которым
+     * {@link AbstractSynchronizedLifeCycle} оборачивает {@code super::stop}.
+     */
+    @Test
+    public void stop_synchronizedVariant_runsRejectionHookUnderHolderLock() throws Exception {
+        final LockTrackingSynchronizedStateHolder holder =
+                new LockTrackingSynchronizedStateHolder(LifeCycleStates.STARTED);
+        final RejectIgnoringSynchronizedLifeCycle lifeCycle = new RejectIgnoringSynchronizedLifeCycle(holder);
+
+        lifeCycle.stop();
+
+        Assertions.assertEquals(1, lifeCycle.stopCount_);
+
+        lifeCycle.stop();
+
+        Assertions.assertEquals(1, lifeCycle.stopCount_);
+        Assertions.assertEquals(1, lifeCycle.depthInStopRejected_);
+        Assertions.assertTrue(lifeCycle.isStopped());
+    }
+
+    /**
+     * Симметрично {@link #stop_synchronizedVariant_runsRejectionHookUnderHolderLock()}: хук
+     * {@code onStartRejected} выполняется под локом держателя; повторный {@code start()} с no-op хуком
+     * возвращается молча ({@code onStart()} не повторяется), и в момент вызова хука текущий поток внутри
+     * {@code performAtomicWork}.
+     */
+    @Test
+    public void start_synchronizedVariant_runsRejectionHookUnderHolderLock() throws Exception {
+        final LockTrackingSynchronizedStateHolder holder =
+                new LockTrackingSynchronizedStateHolder(LifeCycleStates.STOPPED);
+        final RejectIgnoringSynchronizedLifeCycle lifeCycle = new RejectIgnoringSynchronizedLifeCycle(holder);
+
+        lifeCycle.start();
+
+        Assertions.assertEquals(1, lifeCycle.startCount_);
+
+        lifeCycle.start();
+
+        Assertions.assertEquals(1, lifeCycle.startCount_);
+        Assertions.assertEquals(1, lifeCycle.depthInStartRejected_);
+        Assertions.assertTrue(lifeCycle.isStarted());
+    }
+
+    /**
+     * Дефолтные хуки работают и в синхронизированном варианте: {@code stop()} в {@code STOPPED}
+     * бросает {@code InvalidStateException} из-под {@code performAtomicWork} без изменения состояния;
+     * текст сообщения — часть контракта, запинен здесь же.
+     */
+    @Test
+    public void stop_synchronizedVariant_defaultHook_throwsInvalidStateException() {
+        final NoOpSynchronizedLifeCycle lifeCycle = new NoOpSynchronizedLifeCycle(LifeCycleStates.STOPPED);
+
+        final InvalidStateException actual = Assertions.assertThrows(InvalidStateException.class, lifeCycle::stop);
+
+        Assertions.assertTrue(actual.getMessage().contains("is not expected by stop()"),
+                () -> actual.getMessage());
+        Assertions.assertTrue(lifeCycle.isStopped());
+    }
+
+    /**
+     * Исключение из rejection-хука распространяется из синхронизированного {@code start()} как есть —
+     * сквозь {@code performAtomicWork}, без {@code onFailure} и без смены состояния.
+     */
+    @Test
+    public void start_synchronizedVariant_hookThrowsCustom_propagatesAsIs() {
+        final IllegalStateException custom = new IllegalStateException("custom start rejection");
+        final RejectingSynchronizedLifeCycle lifeCycle =
+                new RejectingSynchronizedLifeCycle(custom, LifeCycleStates.STARTED);
+
+        final IllegalStateException actual = Assertions.assertThrows(IllegalStateException.class, lifeCycle::start);
+
+        Assertions.assertSame(custom, actual);
+        Assertions.assertEquals(0, lifeCycle.failureHandlingCount_);
+        Assertions.assertTrue(lifeCycle.isStarted());
+    }
+
+    /**
+     * При запрещённом рестарте из {@code FAILED} хук получает {@code expected} без {@code FAILED}:
+     * набор отражает актуальное разрешение, а не статический список состояний.
+     */
+    @Test
+    public void start_whenRestartAfterFailDisallowed_hookExpectedExcludesFailed() throws Exception {
+        final RejectIgnoringLifeCycle lifeCycle = new RejectIgnoringLifeCycle(LifeCycleStates.FAILED);
+        lifeCycle.setStartAfterFailAllowed(false);
+
+        lifeCycle.start();
+
+        Assertions.assertEquals(LifeCycleStates.FAILED, lifeCycle.failingStateInStartRejected_);
+        Assertions.assertArrayEquals(new State[]{LifeCycleStates.STOPPED}, lifeCycle.expectedInStartRejected_);
+        Assertions.assertEquals(0, lifeCycle.startCount_);
+    }
+
+    /**
+     * С no-op {@code onStopRejected} {@code stop()} в состоянии {@code FAILED} возвращается молча,
+     * не вызывая {@code onStopping}/{@code onStop}: ресурсы уже освобождены в {@code onFailure},
+     * повторный проход по стоп-хукам дал бы двойное освобождение.
+     */
+    @Test
+    public void stop_whenFailedAndHookOverridden_returnsWithoutRunningStopHooks() throws Exception {
+        final FailedStartLifeCycle lifeCycle = new FailedStartIgnoreStopLifeCycle();
+        lifeCycle.start();
+        Assertions.assertTrue(lifeCycle.isFailed());
+
+        lifeCycle.stop();
+
+        Assertions.assertEquals(0, lifeCycle.stoppingCount);
+        Assertions.assertEquals(0, lifeCycle.stopCount);
+        Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    /**
+     * Симметрично {@link #start_whenHookThrowsCustom_propagatesWithoutStateChange()}: исключение из
+     * {@code onStopRejected} распространяется из {@code stop()} как есть — без перехода в {@code FAILED}
+     * и без вызова {@code onFailure}.
+     */
+    @Test
+    public void stop_whenHookThrowsCustom_propagatesWithoutStateChange() throws Exception {
+        final IllegalStateException custom = new IllegalStateException("custom stop rejection");
+        final AlwaysRejectingLifeCycle lifeCycle = new AlwaysRejectingLifeCycle(custom);
+        lifeCycle.start();
+        lifeCycle.stop();
+
+        final IllegalStateException actual = Assertions.assertThrows(IllegalStateException.class, lifeCycle::stop);
+
+        Assertions.assertSame(custom, actual);
+        Assertions.assertEquals(1, lifeCycle.stopCount_);
+        Assertions.assertEquals(0, lifeCycle.failureHandlingCount_);
+        Assertions.assertTrue(lifeCycle.isStopped());
     }
 
     /**
@@ -603,7 +825,7 @@ public class LifeCycleBaseTest {
     /**
      * Падает на старте (падение подавляется), считает вызовы {@code onStopping}/{@code onStop}.
      */
-    private static final class FailedStartLifeCycle extends AbstractLifeCycle {
+    private static class FailedStartLifeCycle extends AbstractLifeCycle {
         private int stoppingCount;
         private int stopCount;
 
@@ -625,6 +847,248 @@ public class LifeCycleBaseTest {
         @Override
         protected FailureAction onFailure(Ref<Throwable> thRef) {
             return FailureAction.SUPPRESS;
+        }
+    }
+
+    /**
+     * Игнорирует отклонения {@code start()}/{@code stop()}, запоминает полученные
+     * {@code failingState} (и {@code expected} для {@code start()}) и считает переходы.
+     */
+    private static class RejectIgnoringLifeCycle extends AbstractLifeCycle {
+        int startCount_;
+        int stopCount_;
+        State failingStateInStartRejected_;
+        State[] expectedInStartRejected_;
+        State failingStateInStopRejected_;
+
+        RejectIgnoringLifeCycle() {
+        }
+
+        RejectIgnoringLifeCycle(State initialState) {
+            super(initialState);
+        }
+
+        @Override
+        protected void onStart() throws Exception {
+            startCount_++;
+        }
+
+        @Override
+        protected void onStop() throws Exception {
+            stopCount_++;
+        }
+
+        @Override
+        protected void onStartRejected(State failingState, State[] expected) {
+            failingStateInStartRejected_ = failingState;
+            expectedInStartRejected_ = expected;
+        }
+
+        @Override
+        protected void onStopRejected(State failingState) {
+            failingStateInStopRejected_ = failingState;
+        }
+    }
+
+    /**
+     * Отклоняет {@code start()} и {@code stop()} собственным исключением; считает вызовы {@code onFailure}.
+     */
+    private static final class AlwaysRejectingLifeCycle extends RejectIgnoringLifeCycle {
+        private final IllegalStateException rejection_;
+        int failureHandlingCount_;
+
+        private AlwaysRejectingLifeCycle(IllegalStateException rejection) {
+            rejection_ = rejection;
+        }
+
+        @Override
+        protected void onStartRejected(State failingState, State[] expected) {
+            throw rejection_;
+        }
+
+        @Override
+        protected void onStopRejected(State failingState) {
+            throw rejection_;
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            failureHandlingCount_++;
+            return FailureAction.SUPPRESS;
+        }
+    }
+
+    /**
+     * Вызывает {@code stop()} из {@code onStart()}, игнорируя отклонение.
+     */
+    private static final class SelfStoppingOnStartIgnoreLifeCycle extends RejectIgnoringLifeCycle {
+        @Override
+        protected void onStart() throws Exception {
+            startCount_++;
+            stop();
+        }
+    }
+
+    /**
+     * Падает на старте (падение подавляется) и игнорирует отклонение {@code stop()}.
+     */
+    private static final class FailedStartIgnoreStopLifeCycle extends FailedStartLifeCycle {
+        @Override
+        protected void onStopRejected(State failingState) {
+        }
+    }
+
+    /**
+     * Игнорирует отклонения {@code start()}/{@code stop()} в синхронизированном варианте, запоминая
+     * глубину {@code performAtomicWork} держателя в момент вызова хуков.
+     */
+    private static final class RejectIgnoringSynchronizedLifeCycle extends AbstractSynchronizedLifeCycle {
+        private final LockTrackingSynchronizedStateHolder holder_;
+        private int startCount_;
+        private int stopCount_;
+        private int depthInStartRejected_;
+        private int depthInStopRejected_;
+
+        private RejectIgnoringSynchronizedLifeCycle(LockTrackingSynchronizedStateHolder stateHolder) {
+            super(stateHolder);
+            holder_ = stateHolder;
+        }
+
+        @Override
+        protected void onStart() throws Exception {
+            startCount_++;
+        }
+
+        @Override
+        protected void onStop() throws Exception {
+            stopCount_++;
+        }
+
+        @Override
+        protected void onStartRejected(State failingState, State[] expected) {
+            depthInStartRejected_ = holder_.depth();
+        }
+
+        @Override
+        protected void onStopRejected(State failingState) {
+            depthInStopRejected_ = holder_.depth();
+        }
+    }
+
+    /**
+     * Отклоняет {@code start()} и {@code stop()} собственным исключением в синхронизированном
+     * варианте; считает вызовы {@code onFailure}.
+     */
+    private static final class RejectingSynchronizedLifeCycle extends AbstractSynchronizedLifeCycle {
+        private final IllegalStateException rejection_;
+        int failureHandlingCount_;
+
+        private RejectingSynchronizedLifeCycle(IllegalStateException rejection, State initialState) {
+            super(initialState);
+            rejection_ = rejection;
+        }
+
+        @Override
+        protected void onStart() throws Exception {
+        }
+
+        @Override
+        protected void onStop() throws Exception {
+        }
+
+        @Override
+        protected void onStartRejected(State failingState, State[] expected) {
+            throw rejection_;
+        }
+
+        @Override
+        protected void onStopRejected(State failingState) {
+            throw rejection_;
+        }
+
+        @Override
+        protected FailureAction onFailure(Ref<Throwable> thRef) {
+            failureHandlingCount_++;
+            return FailureAction.SUPPRESS;
+        }
+    }
+
+    /**
+     * Делегирует {@link SynchronizedStateHolderImpl} и считает глубину вложенности вызовов своего
+     * {@code performAtomicWork}: позволяет проверить, что хук отказа выполняется под локом держателя.
+     */
+    private static final class LockTrackingSynchronizedStateHolder implements SynchronizedStateHolder<State> {
+        private static final long serialVersionUID = 1L;
+
+        private final SynchronizedStateHolderImpl<State> delegate_;
+        private int depth_;
+
+        private LockTrackingSynchronizedStateHolder(State initialState) {
+            delegate_ = new SynchronizedStateHolderImpl<>(initialState);
+        }
+
+        private int depth() {
+            return depth_;
+        }
+
+        @Override
+        public State get() {
+            return delegate_.get();
+        }
+
+        @Override
+        public boolean trySet(State expected, State value) {
+            return delegate_.trySet(expected, value);
+        }
+
+        @Override
+        public boolean trySet(State[] expected, State value) {
+            return delegate_.trySet(expected, value);
+        }
+
+        @Override
+        public void set(State value) {
+            delegate_.set(value);
+        }
+
+        @Override
+        public boolean isExpected(State... expected) {
+            return delegate_.isExpected(expected);
+        }
+
+        @Override
+        public void validate(State... expected) {
+            delegate_.validate(expected);
+        }
+
+        @Override
+        public <E extends InvalidStateException> void validate(State expected, Function<State, E> exceptionSupplier) throws E {
+            delegate_.validate(expected, exceptionSupplier);
+        }
+
+        @Override
+        public <E extends InvalidStateException> void validate(State[] expected, Function<State, E> exceptionSupplier) throws E {
+            delegate_.validate(expected, exceptionSupplier);
+        }
+
+        @Override
+        public void performAtomicWork(FailableProcedure procedure) {
+            depth_++;
+            try {
+                delegate_.performAtomicWork(procedure);
+            } finally {
+                depth_--;
+            }
+        }
+
+        @Override
+        public <R> R performAtomicWork(FailableFunction<R> function) {
+            depth_++;
+            try {
+                return delegate_.performAtomicWork(function);
+            } finally {
+                depth_--;
+            }
         }
     }
 

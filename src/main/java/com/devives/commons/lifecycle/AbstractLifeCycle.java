@@ -32,8 +32,11 @@ import java.util.logging.Logger;
  * <p>
  * Contract for subclasses: {@code start()} is applicable only in the {@link LifeCycleStates#STOPPED} state
  * (or {@link LifeCycleStates#FAILED} when restart after a failure is allowed), {@code stop()} only in the
- * {@link LifeCycleStates#STARTED} state; in any other state the call throws
- * {@link com.devives.commons.state.InvalidStateException} and changes nothing. On a failure of either
+ * {@link LifeCycleStates#STARTED} state; in any other state the call is rejected &mdash; by default it throws
+ * {@link com.devives.commons.state.InvalidStateException} and changes nothing; a subclass may customize the
+ * rejection by overriding {@code onStartRejected(State, State[])}/{@code onStopRejected(State)}: returning
+ * from the hook suppresses the rejection ({@code start()}/{@code stop()} return as if the transition had
+ * run), throwing propagates from it as-is. On a failure of either
  * operation the protected hook {@code onFailure(Ref)} is called before the state is set to
  * {@link LifeCycleStates#FAILED} &mdash; resources acquired before the failure must be released there,
  * because {@code stop()} is not applicable in the {@code FAILED} state. A hook failure fails the

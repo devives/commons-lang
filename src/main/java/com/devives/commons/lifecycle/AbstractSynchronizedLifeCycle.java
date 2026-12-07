@@ -34,8 +34,10 @@ import java.util.logging.Logger;
  * <p>
  * The contract for subclasses is the same as in {@link AbstractLifeCycle}; the lock serializes
  * concurrent transitions, and the monitor is reentrant, so a nested {@code start()}/{@code stop()}
- * from a hook or listener either performs its own transition (in a state that allows it) or fails
- * with {@link com.devives.commons.state.InvalidStateException}, as in the unsynchronized variant.
+ * from a hook or listener either performs its own transition (in a state that allows it) or is
+ * rejected, as in the unsynchronized variant: the rejection hooks {@code onStartRejected(State, State[])}/
+ * {@code onStopRejected(State)} also run under this lock; returning from a hook suppresses the rejection
+ * ({@code start()}/{@code stop()} return as if the transition had run), throwing propagates from it as-is.
  */
 @SuppressWarnings("serial")
 public abstract class AbstractSynchronizedLifeCycle extends LifeCycleBase {

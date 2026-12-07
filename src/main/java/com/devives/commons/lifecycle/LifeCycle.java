@@ -26,11 +26,15 @@ public interface LifeCycle {
     /**
      * Starts the component. Applicable when the component is stopped (the implementations of this package
      * also accept the {@link LifeCycleStates#FAILED} state when restart after a failure is allowed);
-     * in any other state &mdash; including a transition already in progress &mdash; throws
-     * {@link InvalidStateException} and changes nothing: {@code start()} is never silently ignored.
+     * in any other state &mdash; including a transition already in progress &mdash; the call is rejected:
+     * by default {@link InvalidStateException} is thrown and nothing changes, so {@code start()} is not
+     * silently ignored. Implementations extending {@link AbstractLifeCycle} or
+     * {@link AbstractSynchronizedLifeCycle} let a subclass customize the rejection by overriding
+     * {@code onStartRejected}/{@code onStopRejected}.
      *
      * @throws Exception             if the component fails to start.
-     * @throws InvalidStateException if the current state does not allow starting (unchecked).
+     * @throws InvalidStateException if the current state does not allow starting; thrown by default,
+     *                               unless a subclass suppresses the rejection (unchecked).
      */
     void start() throws Exception;
 
@@ -39,11 +43,15 @@ public interface LifeCycle {
      * The component may wait for current activities to complete
      * normally, but it can be interrupted.
      * Applicable only when the component is started; in any other state &mdash; including
-     * {@link LifeCycleStates#FAILED} and a transition already in progress &mdash; throws
-     * {@link InvalidStateException} and changes nothing: {@code stop()} is never silently ignored.
+     * {@link LifeCycleStates#FAILED} and a transition already in progress &mdash; the call is rejected:
+     * by default {@link InvalidStateException} is thrown and nothing changes, so {@code stop()} is not
+     * silently ignored. Implementations extending {@link AbstractLifeCycle} or
+     * {@link AbstractSynchronizedLifeCycle} let a subclass customize the rejection by overriding
+     * {@code onStartRejected}/{@code onStopRejected}.
      *
      * @throws Exception             if the component fails to stop.
-     * @throws InvalidStateException if the current state does not allow stopping (unchecked).
+     * @throws InvalidStateException if the current state does not allow stopping; thrown by default,
+     *                               unless a subclass suppresses the rejection (unchecked).
      */
     void stop() throws Exception;
 

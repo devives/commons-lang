@@ -29,7 +29,6 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
-import java.util.logging.Logger;
 
 /**
  * Base implementation of {@link LifeCycle} that drives the state machine of {@link LifeCycleStates}
@@ -272,7 +271,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
             }).onCatch((th) -> {
                 final Ref<Throwable> thRef = Ref.of(th);
                 // Исключение, выброшенное из `handleFailure`, будет содержать исходное `th` в `getSupessed()`.
-                if (handleFailure(thRef) == FailureAction.RETHROW) {
+                if (handleError(thRef) == FailureAction.RETHROW) {
                     throw thRef.get();
                 }
             }).run();
@@ -327,7 +326,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
             }).onCatch((th) -> {
                 final Ref<Throwable> thRef = Ref.of(th);
                 // Исключение, выброшенное из `handleFailure`, будет содержать исходное `th` в `getSupessed()`.
-                if (handleFailure(thRef) == FailureAction.RETHROW) {
+                if (handleError(thRef) == FailureAction.RETHROW) {
                     throw thRef.get();
                 }
             }).run();
@@ -449,7 +448,7 @@ abstract class LifeCycleBase extends Stateful<State> implements LifeCycle {
      * @param thRef reference to the failure; {@link #onFailure(Ref)} may replace the value.
      * @return the action that defines whether the failure must be rethrown.
      */
-    private FailureAction handleFailure(Ref<Throwable> thRef) {
+    protected FailureAction handleError(Ref<Throwable> thRef) {
         final Ref<FailureAction> action = Ref.of(FailureAction.RETHROW);
         ExceptionUtils.collectAndThrow(
                 () -> action.set(Objects.requireNonNull(onFailure(thRef))),

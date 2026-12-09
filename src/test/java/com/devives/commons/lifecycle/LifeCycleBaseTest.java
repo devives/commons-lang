@@ -30,7 +30,11 @@ import com.devives.commons.state.SynchronizedStateHolderImpl;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.function.Function;
 
 public class LifeCycleBaseTest {
@@ -63,6 +67,64 @@ public class LifeCycleBaseTest {
         lifeCycle.stop();
 
         Assertions.assertTrue(lifeCycle.isFailed());
+    }
+
+    @Test
+    public void stop_whenRefusedInOnStop_rethrowsRestoresStartedAndAllowsRetry() throws Exception {
+        final CancellationException refusal = new CancellationException("object is busy");
+        final List<String> events = new ArrayList<>();
+        final AbstractLifeCycle lifeCycle = new NoOpLifeCycle() {
+            private boolean refuseStop_ = true;
+
+            @Override
+            protected void onStop() {
+                if (refuseStop_) {
+                    refuseStop_ = false;
+                    throw refusal;
+                }
+            }
+
+            @Override
+            protected FailureAction handleError(Ref<Throwable> thRef) {
+                if (isStopping() && thRef.get() instanceof CancellationException) {
+                    getStateHolder().set(LifeCycleStates.STARTED);
+                    return FailureAction.RETHROW;
+                }
+                return super.handleError(thRef);
+            }
+
+            @Override
+            protected FailureAction onFailure(Ref<Throwable> thRef) {
+                events.add("onFailure");
+                return super.onFailure(thRef);
+            }
+        };
+        lifeCycle.addListener(new LifeCycle.Listener() {
+            @Override
+            public void onStopping(LifeCycle object) {
+                events.add("listener.onStopping");
+            }
+
+            @Override
+            public void onStopped(LifeCycle object) {
+                events.add("listener.onStopped");
+            }
+
+            @Override
+            public void onFailure(LifeCycle object, Throwable throwable) {
+                events.add("listener.onFailure");
+            }
+        });
+        lifeCycle.start();
+
+        Assertions.assertSame(refusal, Assertions.assertThrows(CancellationException.class, lifeCycle::stop));
+        Assertions.assertTrue(lifeCycle.isStarted());
+        Assertions.assertEquals(Collections.singletonList("listener.onStopping"), events);
+
+        lifeCycle.stop();
+
+        Assertions.assertTrue(lifeCycle.isStopped());
+        Assertions.assertEquals(Arrays.asList("listener.onStopping", "listener.onStopping", "listener.onStopped"), events);
     }
 
     @Test

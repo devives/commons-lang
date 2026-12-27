@@ -37,9 +37,10 @@ import com.devives.commons.lang.function.FailableRunnable;
  *     <li>a {@link VirtualMachineError} thrown from {@code try} flows through the {@code catch} block
  *     like any other exception — a handler that returns normally swallows it, exactly as a plain
  *     {@code catch} would — but it cannot be superseded by the handler: if the {@code catch} block
- *     throws, the VME stays primary and the handler's exception is attached to it as suppressed.
- *     All other {@link Error} subclasses (linkage errors, third-party diagnostics) follow the ordinary
- *     chaining rules;
+ *     throws, the VME stays primary and the handler's exception is attached to it as suppressed. An
+ *     {@code onCatch(Class, ...)} filter that does not match the error leaves it primary, as a
+ *     non-matching {@code catch} clause does. All other {@link Error} subclasses
+ *     (linkage errors, third-party diagnostics) follow the ordinary chaining rules;
  *     <li>an exception thrown from {@code catch} replaces the original one. If it is not already linked with the
  *     original exception through the cause or suppressed chains, the original exception is added to its
  *     {@link Throwable#getSuppressed() suppressed} exceptions, so it is not lost when the handler fails unexpectedly;

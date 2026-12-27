@@ -88,12 +88,32 @@ public interface TryRunnable {
     /**
      * Initializes the {@code TryAbst#onCatch} code block, which will be executed only if an exception occurs in the {@code TryAbst#onTry} block.
      * <p>
+     * The handler is catch-all: it receives every thrown {@link Throwable}, {@link Error} included —
+     * to handle only a specific exception type use {@link #onCatch(Class, ThrowableProcedure1)}.
+     * <p>
      * The method can be called one time.
      *
      * @param onCatch the <code>catch</code> code block, which accepts the exception thrown from the {@code TryAbst#onTry} block as an argument.
      * @return a new instance of {@link TryRunnable.Catch}.
      */
     Catch onCatch(ThrowableProcedure1<Throwable, Throwable> onCatch);
+
+    /**
+     * Initializes the {@code TryAbst#onCatch} code block, executed only for exceptions matching
+     * {@code catchType} — the runtime analogue of {@code catch (ERROR e) { ... }}: a throwable for
+     * which {@link Class#isInstance(Object)} returns {@code false} does not enter the handler, it
+     * stays the primary exception and propagates as if no handler were defined. A matching
+     * {@link VirtualMachineError} follows the regular chaining rules of the construct.
+     * <p>
+     * The method can be called one time.
+     *
+     * @param <ERROR>   the exception type handled by {@code onCatch}
+     * @param <THROWS>  the exception type the handler is allowed to throw
+     * @param catchType the exception type accepted by the handler, must not be null
+     * @param onCatch   the <code>catch</code> code block, which receives the matching exception
+     * @return a new instance of {@link TryRunnable.Catch}.
+     */
+    <ERROR extends Throwable, THROWS extends Throwable> Catch onCatch(Class<ERROR> catchType, ThrowableProcedure1<ERROR, THROWS> onCatch);
 
     /**
      * Initializes the {@code TryAbst#onFinally} code block.

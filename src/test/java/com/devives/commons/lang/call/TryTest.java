@@ -523,6 +523,88 @@ public class TryTest {
         Assertions.assertSame(libError, thrown.getCause());
     }
 
+    /**
+     * Проброс VME через plain-перегрузку: catch-all принимает VME, ретрай хендлера отдаёт наружу
+     * тот же экземпляр (сценарий cleanup-хендлеров вроде {@code throw th}).
+     */
+    @Test
+    public void runnable_VmError_PlainHandlerRethrow_PropagatesSameInstance() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            catchCalled[0] = true;
+            throw th;
+        }).run());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertTrue(catchCalled[0]);
+    }
+
+    /**
+     * Проброс VME через токен-перегрузку при совпавшем фильтре: хендлер вызван, наружу уходит
+     * тот же экземпляр VME.
+     */
+    @Test
+    public void runnable_VmError_MatchingCatchType_RethrowPropagatesSameInstance() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw vmError;
+        }).onCatch(VirtualMachineError.class, (th) -> {
+            catchCalled[0] = true;
+            throw th;
+        }).run());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertTrue(catchCalled[0]);
+    }
+
+    /**
+     * Совпавший фильтр не отменяет запрет понижения VME: исключение хендлера присоединяется
+     * к VME как suppressed, а не становится primary.
+     */
+    @Test
+    public void runnable_VmError_MatchingCatchType_HandlerCannotDemote() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final IllegalStateException handlerError = new IllegalStateException("handled");
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw vmError;
+        }).onCatch(OutOfMemoryError.class, (th) -> {
+            throw handlerError;
+        }).run());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertArrayEquals(new Throwable[]{handlerError}, thrown.getSuppressed());
+    }
+
+    /**
+     * Не совпавший фильтр не пропускает VME в хендлер: экземпляр уходит наружу как есть, primary;
+     * finally при этом выполняется штатно (аналог {@code catch (IOException)}, не ловящего VME).
+     */
+    @Test
+    public void runnable_VmError_NonMatchingCatchType_BypassesHandler() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+        final boolean[] finallyRan = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.runnable(() -> {
+            throw vmError;
+        }).onCatch(RuntimeException.class, (th) -> {
+            catchCalled[0] = true;
+        }).doFinally(() -> {
+            finallyRan[0] = true;
+        }).run());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertFalse(catchCalled[0]);
+        Assertions.assertTrue(finallyRan[0]);
+    }
+
     @Test
     public void runnable_FinallyError_AttachedToVmErrorPrimary() {
         final OutOfMemoryError primary = new OutOfMemoryError("primary");
@@ -575,6 +657,89 @@ public class TryTest {
 
         Assertions.assertSame(vmError, thrown);
         Assertions.assertArrayEquals(new Throwable[]{handlerError}, thrown.getSuppressed());
+    }
+
+    /**
+     * Проброс VME через plain-перегрузку callable: catch-all принимает VME, ретрай хендлера
+     * отдаёт наружу тот же экземпляр.
+     */
+    @Test
+    public void callable_VmError_PlainHandlerRethrow_PropagatesSameInstance() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.<String>callable(() -> {
+            throw vmError;
+        }).onCatch((th) -> {
+            catchCalled[0] = true;
+            throw th;
+        }).call());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertTrue(catchCalled[0]);
+    }
+
+    /**
+     * Проброс VME через токен-перегрузку callable при совпавшем фильтре: хендлер вызван,
+     * наружу уходит тот же экземпляр VME, результат хендлера не возвращается.
+     */
+    @Test
+    public void callable_VmError_MatchingCatchType_RethrowPropagatesSameInstance() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.<String>callable(() -> {
+            throw vmError;
+        }).onCatch(VirtualMachineError.class, (th) -> {
+            catchCalled[0] = true;
+            throw th;
+        }).call());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertTrue(catchCalled[0]);
+    }
+
+    /**
+     * Совпавший фильтр не отменяет запрет понижения VME и в callable: исключение хендлера
+     * присоединяется к VME как suppressed, а не становится primary.
+     */
+    @Test
+    public void callable_VmError_MatchingCatchType_HandlerCannotDemote() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final IllegalStateException handlerError = new IllegalStateException("handled");
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.<String>callable(() -> {
+            throw vmError;
+        }).onCatch(OutOfMemoryError.class, (th) -> {
+            throw handlerError;
+        }).call());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertArrayEquals(new Throwable[]{handlerError}, thrown.getSuppressed());
+    }
+
+    /**
+     * Не совпавший фильтр не пропускает VME в хендлер callable: экземпляр уходит наружу как есть,
+     * primary; finally при этом выполняется штатно.
+     */
+    @Test
+    public void callable_VmError_NonMatchingCatchType_BypassesHandler() {
+        final OutOfMemoryError vmError = new OutOfMemoryError("vm");
+        final boolean[] catchCalled = {false};
+        final boolean[] finallyRan = {false};
+
+        final OutOfMemoryError thrown = Assertions.assertThrows(OutOfMemoryError.class, () -> Try.<String>callable(() -> {
+            throw vmError;
+        }).onCatch(RuntimeException.class, (th) -> {
+            catchCalled[0] = true;
+            return "handled";
+        }).doFinally(() -> {
+            finallyRan[0] = true;
+        }).call());
+
+        Assertions.assertSame(vmError, thrown);
+        Assertions.assertFalse(catchCalled[0]);
+        Assertions.assertTrue(finallyRan[0]);
     }
 
     @Test

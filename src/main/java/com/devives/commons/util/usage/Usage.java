@@ -69,4 +69,32 @@ public interface Usage<T> extends AutoCloseable {
     static <T> Usage<T> of(T instance, FailableConsumer<T> releaseCallback) {
         return new ManagedUsage<>(instance, releaseCallback);
     }
+
+    /**
+     * Instantiates a new instance of {@link Usage} for a borrowed object.
+     * <p>
+     * The object is not owned by the returned {@link Usage}, so {@link #close()} closes the handle only:
+     * the borrowed object itself is left untouched and remains usable by its owner.
+     *
+     * @param instance an instance of the used object
+     * @param <T>      The type of the instance to which a reference is obtained.
+     * @return new instance of {@link Usage}
+     */
+    static <T> Usage<T> borrowed(T instance) {
+        return of(instance, () -> {/*Do nothing*/});
+    }
+
+    /**
+     * Instantiates a new instance of {@link Usage} for an owned object.
+     * <p>
+     * The object is owned by the returned {@link Usage}, so {@link #close()} closes the handle together with
+     * the object, by calling {@link AutoCloseable#close()} on it.
+     *
+     * @param instance an instance of the used object
+     * @param <T>      The type of the instance to which a reference is obtained.
+     * @return new instance of {@link Usage}
+     */
+    static <T extends AutoCloseable> Usage<T> owned(T instance) {
+        return of(instance, instance::close);
+    }
 }
